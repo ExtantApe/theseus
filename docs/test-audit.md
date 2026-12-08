@@ -2,6 +2,24 @@
 
 How the tests line up with what Theseus promises. Redo it after every feature or fix, and at least every 14 days while the repo has commits.
 
+## 2026-12-08 · the reply board (K1097)
+
+| Promise | Proved by |
+| --- | --- |
+| Nothing is sent from the board | `no-send.test.mjs`: a scan of the board's files for send controls, message links, outbound modules and calls, extra imports and addresses other than 127.0.0.1; a whole session with every outbound network function and child process trapped; a check that the trap catches calls. The scan was checked by adding five kinds of send code by hand, and each failed it |
+| Only `draft.text`, answers, `done`, `saved` and `updated` change, and every other byte stays | `feed.test.mjs`: the byte-for-byte template test, unchanged values keep their spelling, every fixture person round-trips with an unknown key, and each other field is refused |
+| A file changed on disk isn't overwritten | `feed.test.mjs` conflict and two-saves tests; `http.test.mjs` 409; e2e conflict check |
+| Writes are atomic, private (0600) and leave nothing behind | `feed.test.mjs` atomic and failed-write tests |
+| Bad files show as unreadable and don't hide anyone | `feed.test.mjs` malformed files (bad JSON, duplicate keys, wrong slug, bad fields, not UTF-8, over 2 MB, links, folders, bad names); e2e |
+| 127.0.0.1 only, Host check, per-run key, same origin, no CORS, CSP, no traversal, size caps, no message text in logs | `http.test.mjs`, one refusal test for each |
+| Text is never put on the page as HTML | `http.test.mjs` scan of `board.js`; the CSP test |
+| Contrast meets AA in light and dark | `contrast.test.mjs`, read from `board.css` |
+| Keyboard, focus ring, live announcements, phone width | `e2e.mjs` |
+| Focus and typing survive a save, one save per press, the save bar can't cover focus | `e2e.mjs`: Save keeps focus, a double save sends once with no false conflict, text typed during a save is kept, done moves focus to the next row, the save bar is static on phones and short windows |
+| A save can't make a file too big to reopen; byte order marks kept; odd question ids; deep nesting; stale temporary files | `feed.test.mjs`, one test each |
+
+Gaps skipped: VoiceOver and a real Theseus feed need the owner's Mac and a feed that doesn't exist yet. A file changed in the instant between the board's last check and its rename could still be replaced; the board checks twice to keep that window small, and closing it fully would need file locking that Theseus would also have to honor.
+
 ## 2026-11-22 · Skylight sync, leave-by times, Quit and the Dock
 
 | Promise | Proved by |

@@ -1,0 +1,16 @@
+{
+  "name": "theseus-reply-board",
+  "private": true,
+  "version": "0.7.0",
+  "type": "module",
+  "description": "The reply board: the people waiting on a reply, with drafts and questions, as a page on 127.0.0.1. It never sends anything.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node board.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node e2e.mjs"
+  }
+}
