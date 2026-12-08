@@ -1,0 +1,141 @@
+[
+  {
+    "slug": "alex-rivera",
+    "name": "Alex Rivera",
+    "channel": "text",
+    "status": "ready-to-send",
+    "waitingSince": "2026-12-01",
+    "summary": "Asks if the Saturday build night can move to Sunday.",
+    "fullSummary": "Alex wrote on Dec 1 that two of the regulars have a school event on Saturday the 12th. Alex suggested Sunday afternoon instead and offered to post the change in the group chat. Alex also asked whether the new spawn area will be ready by then.",
+    "draft": {
+      "path": "replies/alex-rivera/draft.txt",
+      "text": "Hi Alex,\n\nSunday afternoon works for me. Let's say 2pm. Yes, please post it in the group chat.\n\nThe spawn area should be ready by Saturday evening. I'll tell you if that changes.\n\nThanks,\nThe owner"
+    },
+    "done": false,
+    "openQuestions": [
+      { "id": "q1", "text": "Is 2pm right, or should it be later?", "answer": "2pm is fine." }
+    ],
+    "suggestions": [
+      { "id": "s1", "text": "Add a line asking Alex to check with the two families before posting." }
+    ],
+    "saved": { "at": "2026-12-05T18:20:00Z", "by": "board" },
+    "updated": "2026-12-05T18:20:00Z"
+  },
+  {
+    "slug": "sam-okafor",
+    "name": "Sam Okafor",
+    "channel": "email",
+    "status": "needs-input",
+    "waitingSince": "2026-11-03",
+    "summary": "Wants to know why the backup took twice as long last week.",
+    "fullSummary": "Sam noticed the nightly backup on the test machine ran for about 40 minutes instead of 20 on Nov 3 and again on Nov 10. Sam attached two log excerpts and asked whether a setting changed. Sam has not heard back since the first message.",
+    "draft": { "path": "replies/sam-okafor/draft.txt", "text": "" },
+    "done": false,
+    "openQuestions": [
+      { "id": "q1", "text": "Did you change the backup settings around Nov 1?", "answer": "" },
+      { "id": "q2", "text": "Should the reply say the long runs are being looked at, or wait until there is an answer?", "answer": "" }
+    ],
+    "suggestions": [
+      { "id": "s1", "text": "Apologise for the wait first, then answer. It has been over a month." },
+      { "id": "s2", "text": "Ask Sam for the log for Nov 17, which was a normal night, to compare." }
+    ],
+    "saved": null,
+    "updated": "2026-12-02T09:00:00Z"
+  },
+  {
+    "slug": "priya-nair",
+    "name": "Priya Nair",
+    "channel": "slack",
+    "status": "needs-input",
+    "waitingSince": "2026-11-24",
+    "summary": "Offers to translate the app's help text into Hindi.",
+    "fullSummary": "Priya wrote on Nov 24 offering to translate the help text for free. She asked how translations should be sent, whether she gets credit, and whether the wording will change soon. She said she can start in January.",
+    "draft": { "path": "replies/priya-nair/draft.txt", "text": "" },
+    "done": false,
+    "openQuestions": [
+      { "id": "q1", "text": "Do you want translations at all this year?", "answer": "" },
+      { "id": "q2", "text": "Should Priya be named in the credits?", "answer": "" },
+      { "id": "q3", "text": "Is the help text settled enough to translate?", "answer": "No, the backup page will change in January." }
+    ],
+    "suggestions": [
+      { "id": "s1", "text": "Thank her warmly and say yes in principle, with a date after the January changes." }
+    ],
+    "saved": { "at": "2026-12-03T10:05:00Z", "by": "board" },
+    "updated": "2026-12-03T10:05:00Z"
+  },
+  {
+    "slug": "jordan-whitlock",
+    "name": "Jordan Whitlock",
+    "channel": "email",
+    "status": "draft-ready",
+    "waitingSince": "2026-10-12",
+    "summary": "Asked for a refund on a mix-up with a duplicate order.",
+    "fullSummary": "Jordan was charged twice for the same order in early October. Jordan wrote on Oct 12, then again on Oct 28 with a screenshot of both charges. Nobody has replied. The second charge is clearly a duplicate.",
+    "draft": {
+      "path": "replies/jordan-whitlock/draft.txt",
+      "text": "Hi Jordan,\n\nI am sorry this took so long. You were charged twice and that was our mistake. I have asked for the second charge to be refunded. It should show up within five working days.\n\nIf it has not arrived by Dec 20, write to me again and I will chase it.\n\nThe owner"
+    },
+    "done": false,
+    "openQuestions": [
+      { "id": "q1", "text": "Has the refund actually been requested yet? The draft says it has.", "answer": "" }
+    ],
+    "suggestions": [
+      { "id": "s1", "text": "Do not send until the refund is requested. The draft makes a promise." }
+    ],
+    "saved": null,
+    "updated": "2026-12-04T15:30:00Z"
+  },
+  {
+    "slug": "mei-tanaka",
+    "name": "Mei Tanaka",
+    "channel": "text",
+    "status": "needs-input",
+    "waitingSince": "2026-12-04",
+    "summary": "Thanks for the update and asks one small thing about screenshots.",
+    "fullSummary": "Mei wrote on Dec 4 to say the new version works well. She asked if the screenshots on the download page could be larger, because they are hard to read on her tablet.",
+    "draft": { "path": "replies/mei-tanaka/draft.txt", "text": "" },
+    "done": false,
+    "openQuestions": [],
+    "suggestions": [
+      { "id": "s1", "text": "A two line reply is enough: thanks, and yes, larger screenshots are on the list." }
+    ],
+    "saved": null,
+    "updated": "2026-12-05T08:00:00Z"
+  },
+  {
+    "slug": "dana-kowalski",
+    "name": "Dana Kowalski",
+    "channel": "jira",
+    "status": "waiting-on-them",
+    "waitingSince": "2026-11-20",
+    "summary": "Replied to Dana's bug report and is waiting for a log file.",
+    "fullSummary": "Dana reported a crash when opening a large folder. A reply on Nov 22 asked for the crash log from the Console app. Nothing has come back yet. The ball is with Dana.",
+    "draft": {
+      "path": "replies/dana-kowalski/draft.txt",
+      "text": "Hi Dana,\n\nJust checking in. If you can send the crash log, I can look at the large folder problem this week.\n\nThe owner"
+    },
+    "done": false,
+    "openQuestions": [],
+    "suggestions": [],
+    "saved": null,
+    "updated": "2026-11-22T11:00:00Z"
+  },
+  {
+    "slug": "chris-dalton",
+    "name": "Chris Dalton",
+    "channel": "text",
+    "status": "sent",
+    "waitingSince": "2026-11-15",
+    "summary": "Asked where the app keeps its settings file.",
+    "fullSummary": "Chris asked on Nov 15 where the settings file lives so he could copy it to a second Mac. The answer was given on Nov 18 and Chris said it worked.",
+    "draft": {
+      "path": "replies/chris-dalton/draft.txt",
+      "text": "Hi Chris,\n\nThe settings file is in the app's folder inside Library, in Application Support. Copy that folder to the other Mac.\n\nThe owner"
+    },
+    "done": true,
+    "openQuestions": [],
+    "suggestions": [],
+    "saved": { "at": "2026-11-18T09:12:00Z", "by": "board" },
+    "updated": "2026-11-18T09:12:00Z"
+  }
+]

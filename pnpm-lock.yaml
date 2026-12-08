@@ -43,6 +43,8 @@ importers:
         specifier: ^7
         version: 7.3.7
 
+  apps/reply-board: {}
+
 packages:
 
   '@babel/code-frame@7.29.7':

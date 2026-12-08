@@ -1,0 +1,130 @@
+/*
+ * Reply board. Colors are Theseus's own (apps/desktop/src/ui/family.css and app.css): warm neutrals,
+ * the deep teal accent, the orange focus ring. --warn-text and --muted are a shade darker here because
+ * they carry body-size text, and test/contrast.test.mjs checks every pair below against WCAG AA.
+ */
+:root {
+  color-scheme: light dark;
+  --bg: #fbf8f2; --side: #f3eee5; --panel: #ffffff; --field: #ffffff;
+  --text: #2e201c; --muted: #66574f; --border: #e6dfd3; --control: #8f8177;
+  --accent: #17565a; --accent-text: #fbf8f2; --primary: #17565a; --sel: #dde6e1;
+  --ok: #2a6f52; --warn-text: #8a4a0b; --warn-soft: #f7e8d0; --bad: #a3321f; --bad-soft: #fbe4df;
+  --focus: #a65f20;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161210; --side: #1c1714; --panel: #231d19; --field: #1c1714;
+    --text: #f2ebe0; --muted: #b3a69c; --border: #372e28; --control: #7a6c62;
+    --accent: #6fc4bd; --accent-text: #fbf8f2; --primary: #2a7a76; --sel: #23383a;
+    --ok: #7dc4a5; --warn-text: #e7a066; --warn-soft: #3a2a18; --bad: #ee8a78; --bad-soft: #3a1d18;
+    --focus: #e7a066;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+h1, h2, h3 { line-height: 1.25; }
+
+.skip { position: absolute; left: .5rem; top: -3rem; background: var(--panel); color: var(--text); padding: .5rem .75rem; border: 1px solid var(--control); border-radius: 8px; z-index: 10; }
+.skip:focus { top: .5rem; }
+
+.top { display: flex; align-items: center; gap: 1rem; padding: .75rem 1rem; border-bottom: 1px solid var(--border); }
+.top-text { flex: 1; min-width: 0; }
+.top h1 { font-size: 1.25rem; margin: 0; }
+.note { margin: .25rem 0 0; color: var(--muted); }
+
+.layout { display: grid; grid-template-columns: minmax(16rem, 22rem) 1fr; min-height: calc(100vh - 5.5rem); }
+nav { border-right: 1px solid var(--border); background: var(--side); padding: .75rem .5rem; }
+.list-title { font-size: 1rem; margin: 0 .25rem .25rem; }
+.count { margin: 0 .25rem .5rem; color: var(--muted); font-size: .9rem; }
+.showdone { display: flex; align-items: center; gap: .5rem; margin: 0 .25rem .5rem; min-height: 2.75rem; }
+.showdone input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
+
+ul { list-style: none; margin: 0; padding: 0; }
+.row { display: flex; gap: .5rem; align-items: flex-start; padding: .25rem; border-radius: 8px; border: 1px solid transparent; }
+.row.current { background: var(--sel); border-color: var(--accent); }
+.row input[type=checkbox] { width: 1.5rem; height: 1.5rem; margin: .65rem .25rem 0; flex: none; accent-color: var(--accent); }
+.row .spacer { width: 2rem; flex: none; }
+.pick { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; padding: .4rem; cursor: pointer; min-height: 2.75rem; border-radius: 6px; }
+.pick strong { display: block; overflow-wrap: anywhere; }
+.meta { display: block; color: var(--muted); font-size: .9rem; }
+.isdone .pick strong { text-decoration: line-through; }
+.unsaved-mark { font-weight: 600; color: var(--text); }
+
+.badge { display: inline-block; border: 1px solid var(--control); border-radius: 1rem; padding: 0 .5rem; font-size: .85rem; margin-right: .35rem; color: var(--text); }
+.badge.long { border-color: var(--warn-text); color: var(--warn-text); background: var(--warn-soft); font-weight: 600; }
+.badge.bad { border-color: var(--bad); color: var(--bad); background: var(--bad-soft); font-weight: 600; }
+.long-text { color: var(--warn-text); font-weight: 600; }
+.days { white-space: nowrap; }
+
+main { padding: 1rem 1rem 0; max-width: 46rem; min-width: 0; }
+main:focus { outline: none; }
+main h2 { margin: 0 0 .5rem; font-size: 1.4rem; }
+main h2:focus-visible { outline: 3px solid var(--focus); }
+h3 { font-size: 1.05rem; margin: 1.5rem 0 .4rem; }
+.facts { margin: 0 0 .5rem; }
+.story { white-space: pre-wrap; overflow-wrap: anywhere; }
+.back { display: none; margin-bottom: .75rem; }
+
+label.field { display: block; font-weight: 600; margin: .5rem 0 .25rem; }
+textarea { width: 100%; font: inherit; color: inherit; background: var(--field); border: 1px solid var(--control); border-radius: 8px; padding: .5rem; resize: vertical; }
+textarea.draft { min-height: 11rem; }
+textarea.answer { min-height: 3.25rem; }
+.hint { color: var(--muted); font-size: .9rem; margin: .25rem 0 0; }
+.path { color: var(--muted); font-size: .9rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+
+button.act, button.alt { font: inherit; border-radius: 8px; padding: .5rem 1rem; min-height: 2.75rem; cursor: pointer; }
+button.act { background: var(--primary); color: var(--accent-text); border: 1px solid var(--primary); font-weight: 600; }
+button.alt { background: var(--panel); color: var(--text); border: 1px solid var(--control); }
+button:disabled { cursor: default; opacity: .6; }
+
+.card { border: 1px solid var(--border); border-radius: 10px; padding: .6rem .8rem; margin: .5rem 0; background: var(--panel); }
+.card p { margin: .1rem 0 .5rem; overflow-wrap: anywhere; }
+.card .actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+.in-draft { color: var(--ok); font-weight: 600; font-size: .9rem; }
+
+.donebox { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; font-weight: 600; }
+.donebox input { width: 1.5rem; height: 1.5rem; margin: 0; accent-color: var(--accent); }
+
+.savebar { position: static; display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin: 1.5rem -1rem 0; padding: .75rem 1rem; background: var(--bg); border-top: 1px solid var(--border); }
+.state { font-weight: 600; }
+.state.ok { color: var(--ok); }
+.state.dirty, .state.plain { color: var(--text); }
+.shortcut { color: var(--muted); font-size: .9rem; }
+
+.banner { border: 2px solid var(--bad); background: var(--bad-soft); border-radius: 10px; padding: .75rem 1rem; margin: 1rem 0; }
+.banner.warn { border-color: var(--warn-text); background: var(--warn-soft); }
+.banner p { margin: 0 0 .5rem; }
+.banner .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+
+/* The save bar stays in view only where there's room: wide and tall enough for one row. On a
+   phone, or zoomed in, it sits at the end of the page so it can't cover what has focus. */
+@media (min-width: 48.01rem) and (min-height: 36rem) {
+  html { scroll-padding-bottom: 5rem; }
+  .savebar { position: sticky; bottom: 0; flex-wrap: nowrap; }
+}
+.where { margin: 1rem 0 0; color: var(--muted); font-size: .9rem; }
+.where summary { cursor: pointer; min-height: 2.75rem; display: flex; align-items: center; color: var(--text); }
+.where p { margin: .25rem 0; overflow-wrap: anywhere; }
+.feed { margin: 1rem .25rem 0; }
+
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@media (max-width: 48rem) {
+  .top { flex-wrap: wrap; }
+  .layout { grid-template-columns: 1fr; }
+  nav { border-right: 0; border-bottom: 1px solid var(--border); }
+  .back { display: inline-block; }
+  .shortcut { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+@media (prefers-contrast: more) {
+  :root { --border: var(--control); --muted: var(--text); }
+  .card, .row.current, textarea, button.alt, .badge { border-width: 2px; }
+}
+@media (forced-colors: active) {
+  .row.current { outline: 2px solid Highlight; }
+  .badge.long, .badge.bad { border: 2px solid CanvasText; }
+}

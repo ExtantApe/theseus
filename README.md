@@ -60,6 +60,7 @@ Say "finished everything except the memo, waiting on Alex, I've got 45 minutes."
 ### Replies without the dread
 - `/texts` shows who's waiting on you, with ❓ when they asked a question. Say "sprint" to knock out the easy ones.
 - `/reply Sam` asks *you* Sam's open questions as if Sam just asked them ("Are you still coming Saturday?"), then writes the reply **in your words**. It never fills in blanks, and it'll tell you when part of the thread is worth reading yourself.
+- The **reply board** puts everyone you owe a reply on one page in your browser: what they said, your draft, Theseus's questions with boxes for your answers, and its suggestions. Edit, answer, tick people off and save. It runs on your Mac only and has no send button. See [docs/reply-board.md](docs/reply-board.md).
 
 ### "Got 5 minutes?"
 When things pile up (new items to rank, texts waiting for days, loose notes, stale tasks), Theseus offers **one** small, timed check-in at a good moment: *"Got 3 min? 6 new items need a spot. A few A-or-B taps clears your NEXT backlog."* You can say yes, later, not today, or never for this. It won't ask during meetings or right before bed, and it learns when you like to tidy.

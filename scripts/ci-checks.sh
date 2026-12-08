@@ -13,6 +13,7 @@ for f in ["engine/templates/config.json", "engine/templates/settings.json", "eng
 PY
 swiftc -typecheck engine/tools/ek.swift
 node --test apps/desktop/src/*.test.ts
+node --test apps/reply-board/test/*.test.mjs
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_engine.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_skylight_sync.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_eta.py

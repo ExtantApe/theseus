@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Reply board</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/board.css">
+<script src="/board.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#detail">Skip to the selected person</a>
+<header class="top">
+  <div class="top-text">
+    <h1>Reply board</h1>
+    <p class="note">People waiting on a reply from you. Drafts are never sent from here. There is no send button.</p>
+  </div>
+  <button type="button" class="alt" id="reload">Check for updates</button>
+</header>
+<div class="layout">
+  <nav aria-labelledby="list-title">
+    <h2 id="list-title" class="list-title">People you owe a reply</h2>
+    <p class="count" id="count"></p>
+    <label class="showdone"><input type="checkbox" id="showdone"> <span id="showdone-text">Show people marked done</span></label>
+    <ul id="list" role="list"></ul>
+    <div class="feed" id="feed"></div>
+  </nav>
+  <main id="detail" tabindex="-1">
+    <p role="status">Loading…</p>
+  </main>
+</div>
+<div class="sr" role="status" aria-live="polite" id="live"></div>
+<div class="sr" role="alert" id="alert"></div>
+</body>
+</html>
