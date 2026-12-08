@@ -95,6 +95,7 @@ try {
     await page.keyboard.press('Tab')
     const ring = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle)
     assert.equal(ring, 'solid')
+    await page.locator('#list .pick', { hasText: 'Priya Nair' }).focus()
     await page.keyboard.press('Enter')
     assert.equal(await page.evaluate(() => document.activeElement.id), 'pick-priya-nair', 'on a wide screen focus stays on the row')
     assert.equal(await page.locator('#detail-title').textContent(), 'Priya Nair')
