@@ -523,10 +523,12 @@ def scenario(sim):
             if RELEASE == "bookworm":
                 # bookworm's older cage logs "Basic output test failed" for a headless output, and hands the browser a tiny window whatever its flags. Not checked here, so it's unknown there.
                 print(f"NOTE  how much of the output the kiosk fills isn't meaningful on bookworm's headless output: {box}", flush=True)
-                kiosk_details(uid)
-                kiosk_experiments(uid, unit)
             else:
                 check("it fills the whole output", box.startswith("True"), box)
+        if RELEASE == "bookworm":
+            # Whether or not the picture above passed: on bookworm it is mostly unpainted, so its size sits near the 5000-byte line (K17).
+            kiosk_details(uid)
+            kiosk_experiments(uid, unit)
         check("once it has an output, it stays up without restarting", pi("systemctl", "show", "-p", "NRestarts", "--value", "theseus-wall-screen.service").stdout.strip() == restarts)
     pi_sh("rm -rf /etc/systemd/system/theseus-wall-screen.service.d; systemctl daemon-reload; systemctl stop theseus-wall-screen.service")
 
