@@ -273,7 +273,7 @@ Turning learning on is your yes to it adjusting hours, within those limits. That
 
 ### What only a real Pi and TV can show
 
-- Whether Chromium and cage work on a Pi's GPU and HDMI output, at your TV's resolution, and whether the page fills the screen. On simulated trixie it does. On simulated bookworm, whose older cage is confused by a headless output, the page filled only a corner, so bookworm is unproven.
+- Whether Chromium and cage work on a Pi's GPU and HDMI output, at your TV's resolution, and whether the page fills the screen. On simulated trixie it does. On simulated bookworm (cage 0.1.4, wlroots 0.15, software drawing) the browser gets a window of about 530 by 130 in the top left, and the rest of the 1280 by 720 output is never painted. In CI on 2026-12-17 (K17, PR 39) no change fixed it: `--start-maximized`, `--start-fullscreen`, `--window-size`, `--force-device-scale-factor`, cage's `-d` and `-m last`, and Chromium through X11 (which drew nothing). Cage logged nothing about it. Because it ignores every setting, it looks like the headless, software-only output rather than the kit, but only a real Pi, with its GPU and HDMI, can say. Pi OS is built on bookworm, so this is the first thing to look at on the real Pi test (K15).
 - Whether your TV obeys the sleep and wake commands. Only the commands sent have been checked, against the `cec-ctl` manual.
 - Whether the text is readable from where you sit, and how the screen looks in your room.
 - Whether a Pi 4 or 5 keeps up. All testing ran on an Apple silicon Mac.

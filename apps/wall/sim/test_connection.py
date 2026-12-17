@@ -180,46 +180,6 @@ def page(query="", shot=None):
     return p.stdout
 
 
-def kiosk_details(uid):
-    """What K17 needs to know about the kiosk on bookworm: the versions, the output's mode against the picture, and what cage said. Printed, never checked."""
-    pi("apt-get", "install", "-y", "-qq", "--no-install-recommends", "wlr-randr", timeout=300)
-    versions = pi_sh("dpkg-query -W -f '${Package} ${Version}\\n' cage 'libwlroots*' chromium 2>/dev/null").stdout.strip()
-    outputs = pi_sh(f"WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/{uid} wlr-randr", user="kiosk")
-    said = pi_sh("journalctl -u theseus-wall-screen.service --no-pager -o cat | grep -iE 'output|mode|size|backend|render' | tail -n 15").stdout.strip()
-    for title, text in (("versions", versions), ("outputs", (outputs.stdout + outputs.stderr).strip()), ("what cage said", said)):
-        print(f"K17   {title}:", flush=True)
-        for line in text.splitlines() or ["(nothing)"]:
-            print(f"K17     {line}", flush=True)
-
-
-SHOT_FACTS = ("from PIL import Image; im = Image.open('/home/kiosk/kiosk.png').convert('RGB'); small = im.resize((64, 36)); "
-              "top = sorted(small.getcolors(64 * 36), reverse=True)[:3]; print(im.size, im.getbbox(), 'centre', im.getpixel((640, 360)), 'commonest', top)")
-
-
-def kiosk_experiments(uid, unit):
-    """K17: the same kiosk with one Chromium flag changed at a time, to see which, if any, makes it fill bookworm's output. Printed, never checked."""
-    start = next((line[len("ExecStart="):] for line in unit.splitlines() if line.startswith("ExecStart=") and "cage" in line), None)
-    if not start:
-        print("K17   no cage ExecStart found in the unit", flush=True)
-        return
-    # Round 1 (one Chromium flag at a time) changed nothing: the window stays about 530x130 at the top left and the rest is unpainted.
-    # Round 2: cage's own options, and Chromium through Xwayland instead of Wayland.
-    tries = (("as installed", start), ("cage -d", start.replace("cage -s", "cage -d -s", 1)), ("cage -m last", start.replace("cage -s", "cage -m last -s", 1)),
-             ("chromium on X11", start.replace("--ozone-platform=wayland", "--ozone-platform=x11", 1)))
-    for flags, command in tries:
-        conf = f"[Service]\nExecStart=\nExecStart={command}\n"
-        pi_sh(f"systemctl stop theseus-wall-screen.service; pkill -u kiosk -f chromium; printf '%b' '{conf}' > /etc/systemd/system/theseus-wall-screen.service.d/try.conf && systemctl daemon-reload && systemctl reset-failed theseus-wall-screen.service; systemctl start --no-block theseus-wall-screen.service")
-        up = wait_until(lambda: pi("pgrep", "-u", "kiosk", "-f", "/usr/lib/chromium/chromium").returncode == 0 and pi("test", "-S", f"/run/user/{uid}/wayland-0").returncode == 0, 90)
-        time.sleep(15)
-        got = pi_sh(f"rm -f /home/kiosk/kiosk.png; WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/{uid} grim /home/kiosk/kiosk.png", user="kiosk")
-        facts = pi("python3", "-c", SHOT_FACTS).stdout.strip() if up and got.returncode == 0 else f"no picture (up={up}) {got.stderr.strip()[-200:]}"
-        said = pi_sh("journalctl -u theseus-wall-screen.service --no-pager -o cat -n 400 | grep -vi 'dbus\\|fontconfig' | grep -iE 'cage|wlr|output|xwayland|error' | tail -n 4").stdout.strip().replace("\n", " | ")
-        print(f"K17   try [{flags}]: {facts}", flush=True)
-        print(f"K17     log: {said[-600:] or '(nothing)'}", flush=True)
-        save_picture("/home/kiosk/kiosk.png", f"{RELEASE}-kiosk-{flags.replace(' ', '-')}.png")
-    pi_sh("rm -f /etc/systemd/system/theseus-wall-screen.service.d/try.conf; systemctl daemon-reload")
-
-
 def save_picture(path, name):
     """Read through the container, because some releases mount their own /tmp, which `docker cp` can't see."""
     if SHOTS:
@@ -521,15 +481,11 @@ def scenario(sim):
             save_picture("/home/kiosk/kiosk.png", f"{RELEASE}-kiosk.png")
             box = pi("python3", "-c", "from PIL import Image; im = Image.open('/home/kiosk/kiosk.png').convert('RGB'); print(im.size == im.getbbox()[2:], im.size, im.getbbox())").stdout.strip()
             if RELEASE == "bookworm":
-                # bookworm's older cage logs "Basic output test failed" for a headless output, and hands the browser a tiny window whatever its flags. Not checked here, so it's unknown there.
+                # bookworm's older cage hands the browser a window of about 530x130 on a headless output, whatever the flags or cage options (K17, tried in CI 2026-12-17). Not checked here; the real Pi test settles it.
                 print(f"NOTE  how much of the output the kiosk fills isn't meaningful on bookworm's headless output: {box}", flush=True)
             else:
                 check("it fills the whole output", box.startswith("True"), box)
         check("once it has an output, it stays up without restarting", pi("systemctl", "show", "-p", "NRestarts", "--value", "theseus-wall-screen.service").stdout.strip() == restarts)
-        if RELEASE == "bookworm":
-            # Whether or not the picture above passed: on bookworm it is mostly unpainted, so its size sits near the 5000-byte line (K17).
-            kiosk_details(uid)
-            kiosk_experiments(uid, unit)
     pi_sh("rm -rf /etc/systemd/system/theseus-wall-screen.service.d; systemctl daemon-reload; systemctl stop theseus-wall-screen.service")
 
     if sys.platform == "darwin" and not os.environ.get("CI"):

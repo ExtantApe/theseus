@@ -39,35 +39,6 @@ jobs:
         run: python3 apps/wall/sim/test_connection.py
         env:
           WALL_SIM_RELEASE: trixie
-  wall-sim-bookworm:
-    # The same run on bookworm, which Raspberry Pi OS is built on. Not required yet: its kiosk fills only part of the
-    # headless output (K17), and this job prints what's needed to find out why. The pictures are kept as an artifact.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - id: changed
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          if git diff --name-only "$BASE" HEAD > changed.txt 2>/dev/null; then
-            if grep -qE '^(apps/wall/|engine/tools/(wall|cli|schedule)\.py$|\.github/workflows/ci\.yml$)' changed.txt; then echo "run=true" >> "$GITHUB_OUTPUT"; else echo "run=false" >> "$GITHUB_OUTPUT"; fi
-          else
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.changed.outputs.run == 'true'
-        run: mkdir -p "$RUNNER_TEMP/shots" && python3 apps/wall/sim/test_connection.py
-        env:
-          WALL_SIM_RELEASE: bookworm
-          WALL_SIM_SHOTS: ${{ runner.temp }}/shots
-      - if: always() && steps.changed.outputs.run == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: wall-sim-bookworm-pictures
-          path: ${{ runner.temp }}/shots
-          if-no-files-found: ignore
   app:
     runs-on: macos-latest
     steps:
