@@ -39,22 +39,6 @@ jobs:
         run: python3 apps/wall/sim/test_connection.py
         env:
           WALL_SIM_RELEASE: trixie
-  wall-sim-pair:
-    # K18, temporary: two simulated Pis at once, to show neither restarts the other's screen. Removed once it passes.
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: |
-          python3 apps/wall/sim/test_connection.py > one.log 2>&1 & a=$!
-          sleep 5
-          python3 apps/wall/sim/test_connection.py > two.log 2>&1 & b=$!
-          wait $a; ra=$?; wait $b; rb=$?
-          grep -E "FAIL|passed|restarting" one.log two.log
-          echo "exit codes: $ra $rb"; test $ra -eq 0 -a $rb -eq 0
-        env:
-          WALL_SIM_RELEASE: trixie
   app:
     runs-on: macos-latest
     steps:
