@@ -525,11 +525,11 @@ def scenario(sim):
                 print(f"NOTE  how much of the output the kiosk fills isn't meaningful on bookworm's headless output: {box}", flush=True)
             else:
                 check("it fills the whole output", box.startswith("True"), box)
+        check("once it has an output, it stays up without restarting", pi("systemctl", "show", "-p", "NRestarts", "--value", "theseus-wall-screen.service").stdout.strip() == restarts)
         if RELEASE == "bookworm":
             # Whether or not the picture above passed: on bookworm it is mostly unpainted, so its size sits near the 5000-byte line (K17).
             kiosk_details(uid)
             kiosk_experiments(uid, unit)
-        check("once it has an output, it stays up without restarting", pi("systemctl", "show", "-p", "NRestarts", "--value", "theseus-wall-screen.service").stdout.strip() == restarts)
     pi_sh("rm -rf /etc/systemd/system/theseus-wall-screen.service.d; systemctl daemon-reload; systemctl stop theseus-wall-screen.service")
 
     if sys.platform == "darwin" and not os.environ.get("CI"):
