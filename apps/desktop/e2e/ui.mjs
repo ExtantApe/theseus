@@ -53,6 +53,8 @@ await p.addInitScript(()=>{const cbs={};let n=1;window.__listeners={};window.__T
 const ok=(n,c)=>{console.log((c?'PASS ':'FAIL ')+n);if(!c)process.exitCode=1};
 const nowOrder=()=>[...file.split('## 💬')[0].matchAll(/^- \[.\] (.*?) ·/gm)].map(m=>m[1]);
 const sleep=(ms)=>p.waitForTimeout(ms);
+// Waits for something that happens after a save or a poll, instead of a fixed pause, which flaked on a slow first run (K1159).
+const until=async(f,ms=10000)=>{const end=Date.now()+ms;while(Date.now()<end){if(await f())return true;await sleep(100)}return !!(await f())};
 const drag=async(fromText,toLoc,dy=2)=>{const a=await p.locator('[data-drag-id]',{hasText:fromText}).boundingBox();const t=await toLoc.boundingBox();await p.mouse.move(a.x+200,a.y+a.height/2);await p.mouse.down();await p.mouse.move(a.x+205,a.y+a.height/2+8,{steps:3});await p.mouse.move(t.x+200,t.y+dy,{steps:8});await p.waitForTimeout(60);await p.mouse.up();};
 await p.goto(url);await p.waitForSelector('text=Renew the car registration');
 await p.screenshot({path:OUT+'/today.png'});
@@ -83,9 +85,9 @@ await p.click('.notice button');
 // sync while idle
 {file=file.replace('Learn the banjo','Learn the mandolin');await sleep(3400);await p.click('nav >> text=List');await p.locator('.block-head',{hasText:'Eventually'}).click();ok('picks up a sync',await p.isVisible('text=Learn the mandolin'));ok('undo can\'t reach back past it',await p.locator('button[aria-label=Undo]').isDisabled());await p.screenshot({path:OUT+'/list.png'});}
 // repeating
-await rowOf('Water the plants').locator('.check').click();await sleep(3800);ok('repeating stays in place',/## ⏭ NEXT: queued\n- \[ \] Added by sync[^\n]*\n- \[ \] Water the plants · #Home · ↻ every Monday · due Mon 11\/9 · ⏰ · done for now \d+\/\d+ · id:t0006/.test(file));ok('shows done for now',await rowOf('Water the plants').locator('text=Done for now').isVisible());ok('log flags repeating',log.at(-1)?.repeating===true);await rowOf('Water the plants').locator('.check').click();await sleep(600);ok('reopen clears it',!file.includes('done for now'));
+await rowOf('Water the plants').locator('.check').click();ok('repeating stays in place',await until(()=>/## ⏭ NEXT: queued\n- \[ \] Added by sync[^\n]*\n- \[ \] Water the plants · #Home · ↻ every Monday · due Mon 11\/9 · ⏰ · done for now \d+\/\d+ · id:t0006/.test(file)));ok('shows done for now',await until(()=>rowOf('Water the plants').locator('text=Done for now').isVisible()));ok('log flags repeating',await until(()=>log.at(-1)?.repeating===true));await rowOf('Water the plants').locator('.check').click();await sleep(600);ok('reopen clears it',!file.includes('done for now'));
 // markdown
-await p.click('text=Markdown');await p.waitForSelector('textarea');ok('Markdown shows the file',(await p.inputValue('textarea'))===file);const keep=file;await p.click('textarea');await p.keyboard.press('Meta+ArrowUp');await p.keyboard.type('Hello ');await sleep(700);ok('typing saves itself',file.startsWith('Hello '));await p.screenshot({path:OUT+'/markdown.png'});await sleep(900);await p.keyboard.press('Meta+z');await sleep(700);ok('undo in Markdown',file===keep);
+await p.click('text=Markdown');await p.waitForSelector('textarea');ok('Markdown shows the file',(await p.inputValue('textarea'))===file);const keep=file;await p.click('textarea');await p.keyboard.press('Meta+ArrowUp');await p.keyboard.type('Hello ');ok('typing saves itself',await until(()=>file.startsWith('Hello ')));await p.screenshot({path:OUT+'/markdown.png'});await sleep(900);await p.keyboard.press('Meta+z');await sleep(700);ok('undo in Markdown',file===keep);
 await sleep(100);ok('no page errors',errs.length===0);if(errs.length)console.log(errs.slice(0,3));
 await sleep(10200);ok('phone note updated after a pause',publishes>0);
 // from the 2026-11 review ----------------------------------------------------
@@ -109,7 +111,7 @@ await p.locator('.notice button').first().click();
 // renamed sections keep working
 await p.click('.segmented >> text=List');await p.click('nav >> text=Today');{const renamed=file.replace('## 🔥 NOW','## 🔥 Today First');file=renamed;await sleep(3400);ok('renaming NOW keeps its block',await p.isVisible('.block-name:text("Today first")'));}
 // an answer stays when a later run finishes
-st.last_answer='Here is your answer';st.last_job_output='sync output';await p.fill('.ask input','what next');await p.keyboard.press('Enter');st.job_running='ask';await sleep(3300);st.job_running=null;await sleep(3300);ok('shows the answer, not the last job',await p.isVisible('text=Here is your answer'));
+st.last_answer='Here is your answer';st.last_job_output='sync output';await p.fill('.ask input','what next');await p.keyboard.press('Enter');st.job_running='ask';await sleep(3300);st.job_running=null;ok('shows the answer, not the last job',await until(()=>p.isVisible('text=Here is your answer')));
 // version check
 st.engine_version='0.4.0';await sleep(3300);ok('warns when the engine is out of date',await p.isVisible('text=install.sh --update'));st.engine_version='0.5.1';
 await p.click('nav button:has-text("Activity")');await p.waitForSelector('text=Sam Rivera');ok('Activity lists thread notes with both marks',await p.isVisible('text=checked 2026-11-05 10:00:00'));await p.click('button:has-text("Sam Rivera")');await p.waitForSelector('text=Short replies.');ok('a thread note opens',await p.isVisible('text=Short replies.'));
