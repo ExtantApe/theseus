@@ -17,6 +17,7 @@ node --test apps/reply-board/test/*.test.mjs
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_engine.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_skylight_sync.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_eta.py
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_alarms.py
 bash scripts/check-shared.sh
 cmp <(sed '/^SRC=/d' install.sh) <(sed '/^SRC=/d' engine/install.sh) || { echo "install.sh and engine/install.sh differ"; exit 1; }
 echo "✅ checks passed"
