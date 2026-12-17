@@ -481,7 +481,7 @@ def scenario(sim):
             save_picture("/home/kiosk/kiosk.png", f"{RELEASE}-kiosk.png")
             box = pi("python3", "-c", "from PIL import Image; im = Image.open('/home/kiosk/kiosk.png').convert('RGB'); print(im.size == im.getbbox()[2:], im.size, im.getbbox())").stdout.strip()
             if RELEASE == "bookworm":
-                # bookworm's older cage logs "Basic output test failed" for a headless output, and hands the browser a tiny window whatever its flags. Not checked here, so it's unknown there.
+                # bookworm's older cage hands the browser a window of about 530x130 on a headless output, whatever the flags or cage options (K17, tried in CI 2026-12-17). Not checked here; the real Pi test settles it.
                 print(f"NOTE  how much of the output the kiosk fills isn't meaningful on bookworm's headless output: {box}", flush=True)
             else:
                 check("it fills the whole output", box.startswith("True"), box)
