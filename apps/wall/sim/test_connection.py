@@ -180,6 +180,18 @@ def page(query="", shot=None):
     return p.stdout
 
 
+def kiosk_details(uid):
+    """What K17 needs to know about the kiosk on bookworm: the versions, the output's mode against the picture, and what cage said. Printed, never checked."""
+    pi("apt-get", "install", "-y", "-qq", "--no-install-recommends", "wlr-randr", timeout=300)
+    versions = pi_sh("dpkg-query -W -f '${Package} ${Version}\\n' cage 'libwlroots*' chromium 2>/dev/null").stdout.strip()
+    outputs = pi_sh(f"WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/run/user/{uid} wlr-randr", user="kiosk")
+    said = pi_sh("journalctl -u theseus-wall-screen.service --no-pager -o cat | grep -iE 'output|mode|size|backend|render' | tail -n 15").stdout.strip()
+    for title, text in (("versions", versions), ("outputs", (outputs.stdout + outputs.stderr).strip()), ("what cage said", said)):
+        print(f"K17   {title}:", flush=True)
+        for line in text.splitlines() or ["(nothing)"]:
+            print(f"K17     {line}", flush=True)
+
+
 def save_picture(path, name):
     """Read through the container, because some releases mount their own /tmp, which `docker cp` can't see."""
     if SHOTS:
@@ -483,6 +495,7 @@ def scenario(sim):
             if RELEASE == "bookworm":
                 # bookworm's older cage logs "Basic output test failed" for a headless output, and hands the browser a tiny window whatever its flags. Not checked here, so it's unknown there.
                 print(f"NOTE  how much of the output the kiosk fills isn't meaningful on bookworm's headless output: {box}", flush=True)
+                kiosk_details(uid)
             else:
                 check("it fills the whole output", box.startswith("True"), box)
         check("once it has an output, it stays up without restarting", pi("systemctl", "show", "-p", "NRestarts", "--value", "theseus-wall-screen.service").stdout.strip() == restarts)
