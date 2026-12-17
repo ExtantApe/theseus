@@ -13,6 +13,7 @@ SCHEMA = 1
 PIECES = {"top", "list", "sectors", "due", "clock", "counts", "note", "status"}
 GRIDS = {"landscape": (24, 14), "portrait": (14, 24)}
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+UNTIL = re.compile(r"^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$")
 
 
 def is_int(v):
@@ -41,6 +42,9 @@ def check(snap):
     display = snap.get("display")
     if display is not None and not (isinstance(display, dict) and all(isinstance(display.get(k), str) and CLOCK.match(display[k]) for k in ("on", "off"))):
         return "bad hours"
+    held = (display or {}).get("override")
+    if held is not None and not (isinstance(held, dict) and held.get("state") in ("on", "off") and isinstance(held.get("until"), str) and UNTIL.match(held["until"])):
+        return "bad override"
     views = snap.get("views", [])
     if not isinstance(views, list) or (snap["mode"] == "titles" and not views):
         return "no views"

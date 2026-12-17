@@ -74,6 +74,7 @@ The screen has working hours, set with the views in the builder, or with `theseu
 - **It only acts when the hours change over.** If you switch the TV on at 2am, it isn't turned straight back off.
 - **A monitor that ignores HDMI commands** just shows black.
 - **If you never set them,** they follow your wake time and bed time from your schedule. `theseus wall hours always` keeps the screen on.
+- **Asking for it now:** `theseus wall wake` and `theseus wall sleep` turn the screen on or off until the hours next change over, so an override can't get stuck. The snapshot carries the end time, so it holds while the Mac sleeps. Asking for what the hours already say clears any override, and new hours clear it too. Nothing about it is recorded or learned. The app button is waiting on the decision about the apps' UI.
 
 The Pi's clock has to be right for this and for "Due today", so setup gives the Pi your Mac's time zone.
 
@@ -152,6 +153,7 @@ Anything that can read this file can be a display, such as a MagicMirror module 
 | `theseus wall titles on\|off` | Shows or hides titles |
 | `theseus wall view <name>` | Changes the view |
 | `theseus wall hours <from> <to>` | Sets active hours, like `6am 12am` or `06:00 00:00`. `hours always` keeps the screen on |
+| `theseus wall wake` / `sleep` | The screen on or asleep now, until the hours next change over |
 | `theseus wall status` | Last delivery, and anything that failed |
 | `theseus wall push` | Sends now if something changed |
 | `theseus wall off` | Clears the screen and stops everything |
@@ -252,7 +254,7 @@ Not built yet. Active hours would become optional, with one setting and three ch
 **How learning would work:**
 
 - **Signals, as times of day only:** when you use Theseus on the Mac, and when you ask for the screen outside its hours. It never records what you were doing, and no Claude is involved.
-- **How you ask (decided, not built):** `theseus wall wake`, `theseus wall sleep`, or a button in the app.
+- **How you ask:** `theseus wall wake` or `theseus wall sleep` (built, K20), or a button in the app (not built). Learning would count these as signals; today nothing about them is recorded.
 - **Adjusting:** weekdays and weekends are learned separately, from about the last four weeks. Asking for the screen early or late moves that day type's hours a quarter of the way toward what you asked for, and repeated requests add up.
 - **Limits:** a change of at most 30 minutes a day, always within limits you set. An override lasts until the next changeover, so it can't get stuck.
 - **Telling the truth:** `theseus wall status` and the app show the current hours and why they changed. Turning learning off goes back to your set hours and deletes what it learned, kept in `data/wall-learned.json`.

@@ -218,6 +218,9 @@ def snapshot(ws, config, now=None):
         out["views"] = views["views"]
         out["change"] = views.get("change") or {"mode": "fixed"}
     out["display"] = display_hours(config, today, views.get("active_hours"))
+    held = override_now(ws, out["display"], now)
+    if held:
+        out["display"] = {**out["display"], "override": held}
     return out
 
 
@@ -232,6 +235,60 @@ def display_hours(config, today, active_hours=None):
         return {"on": plan["wake"], "off": plan["awake_until"]}
     except (KeyError, TypeError, ValueError, AttributeError):
         return None
+
+
+def scheduled_state(display, now):
+    """'on' or 'off' by the hours alone. The same sum as the page and the Pi's power.py, including hours that cross midnight."""
+    start, end = (int(display[k][:2]) * 60 + int(display[k][3:]) for k in ("on", "off"))
+    t = now.hour * 60 + now.minute
+    return "on" if (start <= t < end if start <= end else t >= start or t < end) else "off"
+
+
+def next_changeover(display, now):
+    """The next time the hours turn the screen on or off, to the minute. An override ends there, so it can't get stuck."""
+    t = now.replace(second=0, microsecond=0)
+    for _ in range(24 * 60):
+        t += dt.timedelta(minutes=1)
+        if t.strftime("%H:%M") in (display["on"], display["off"]):
+            return t
+    return t
+
+
+def override_path(ws):
+    return ws / "data/wall-override.json"
+
+
+def override_now(ws, display, now):
+    """Your wake or sleep, if it still holds: {"state", "until"} with until as this Mac's local time, which the Pi shares. Anything unreadable or past is ignored."""
+    held = read_json(override_path(ws), None)
+    if not display or not isinstance(held, dict) or held.get("state") not in ("on", "off") or not isinstance(held.get("until"), str):
+        return None
+    try:
+        until = dt.datetime.strptime(held["until"], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return None
+    if until <= now.replace(tzinfo=None) or until > now.replace(tzinfo=None) + dt.timedelta(days=1):
+        return None
+    return {"state": held["state"], "until": held["until"]}
+
+
+def set_override(ws, state, now=None):
+    """`theseus wall wake` and `theseus wall sleep`: the screen on or off now, until the hours next change over. Nothing about it is learned or kept."""
+    asked = now or dt.datetime.now().astimezone()
+    now = asked.replace(tzinfo=None)
+    config = load_config(ws)
+    display = display_hours(config, now.date(), load_views(ws).get("active_hours"))
+    if not display:
+        fail("The screen is set to stay on, so there's nothing to wake or sleep. To give it hours: theseus wall hours 6am 10pm")
+    word = "on" if state == "on" else "asleep"
+    if scheduled_state(display, now) == state:
+        override_path(ws).unlink(missing_ok=True)
+        print(f"The screen is {word} now, as its hours say.")
+    else:
+        until = next_changeover(display, now)
+        write_json(override_path(ws), {"state": state, "until": until.strftime("%Y-%m-%dT%H:%M")})
+        print(f"The screen is {word} until {until:%-I:%M %p}, then follows its hours again.")
+    deliver_or_say(ws, asked)
 
 
 # ---------- Getting it there ----------
@@ -278,7 +335,7 @@ def fingerprint(snap):
     return hashlib.sha256(json.dumps({k: v for k, v in snap.items() if k != "generated_at"}, sort_keys=True).encode()).hexdigest()
 
 
-def push(ws, force=False):
+def push(ws, force=False, at=None):
     """Sends if something changed, or if it's been a while. True if the screen is up to date."""
     config = load_config(ws)
     wall = config.get("wall") or {}
@@ -287,7 +344,7 @@ def push(ws, force=False):
     state = read_json(state_path(ws), {})
     now = time.time()
     try:
-        snap = snapshot(ws, config)
+        snap = snapshot(ws, config, at)
     except WallError as e:
         write_json(state_path(ws), {**state, "last_error": str(e), "last_try": now})
         raise
@@ -317,9 +374,9 @@ def identity_changed(ws, host):
             f"ssh-keygen -R {host} -f {keys_dir(ws) / 'known_hosts'} and then run: theseus wall setup {host}")
 
 
-def deliver_or_say(ws):
+def deliver_or_say(ws, now=None):
     """A setting is saved either way, but it doesn't claim to be on the screen until it is."""
-    if not push(ws):
+    if not push(ws, at=now):
         print(f"Saved, but the screen didn't get it yet: {read_json(state_path(ws), {}).get('last_error')}. It'll keep trying by itself.")
 
 
@@ -453,6 +510,7 @@ def set_hours(ws, args):
         data["active_hours"] = {"from": times[0], "to": times[1]}
         said = f"The screen is on from {times[0]} to {times[1]}, and asleep the rest of the time."
     write_json(ws / "data/wall-views.json", data)
+    override_path(ws).unlink(missing_ok=True)  # new hours start clean
     print(said)
     deliver_or_say(ws)
 
@@ -486,6 +544,11 @@ def status(ws):
     print("Views: " + ", ".join(v["name"] for v in views["views"]))
     hours = views.get("active_hours")
     print("Active hours: " + ("always on" if hours == "always" else f"{hours['from']} to {hours['to']}" if hours else "your wake and bed times"))
+    now = dt.datetime.now().astimezone()
+    held = override_now(ws, display_hours(load_config(ws), now.date(), hours), now)
+    if held:
+        until = dt.datetime.strptime(held["until"], "%Y-%m-%dT%H:%M")
+        print(f"Right now: {'on' if held['state'] == 'on' else 'asleep'} until {until:%-I:%M %p}, because you asked")
     state = read_json(state_path(ws), {})
     if state.get("last_sent"):
         print(f"Last delivered: {dt.datetime.fromtimestamp(state['last_sent']):%a %b %-d, %-I:%M %p}")
@@ -528,6 +591,8 @@ def main(args=None):
             set_view(ws, rest)
         elif command == "hours" and rest:
             set_hours(ws, rest)
+        elif command in ("wake", "sleep") and not rest:
+            set_override(ws, "on" if command == "wake" else "off")
         elif command == "status" and not rest:
             status(ws)
         elif command == "push" and rest in ([], ["--force"]):
@@ -536,7 +601,7 @@ def main(args=None):
         elif command == "off" and not rest:
             off(ws)
         else:
-            sys.exit("Usage: theseus wall [show | setup <host> | titles on|off | view <name> | hours <from> <to> | status | push | off]")
+            sys.exit("Usage: theseus wall [show | setup <host> | titles on|off | view <name> | hours <from> <to> | wake | sleep | status | push | off]")
     except WallError as e:
         sys.exit(str(e))
 

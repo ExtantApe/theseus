@@ -52,6 +52,7 @@ IN TERMINAL
   theseus wall titles on|off  show task titles on that screen, or only counts
   theseus wall view <name>    change the view on that screen
   theseus wall hours 6am 12am when that screen is on and when it sleeps
+  theseus wall wake|sleep     that screen on or asleep now, until its hours next change over
   theseus wall off            clear that screen and stop sending to it
   theseus sync                sync now
   theseus morning             run the morning briefing now

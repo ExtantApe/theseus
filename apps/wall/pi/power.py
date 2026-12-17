@@ -19,6 +19,13 @@ def wanted(display, now):
     """'on' or 'off', or None if no hours are set. The same sum as the page, including hours that cross midnight."""
     if not isinstance(display, dict) or not display.get("on") or not display.get("off"):
         return None
+    held = display.get("override")
+    if isinstance(held, dict) and held.get("state") in ("on", "off"):
+        try:
+            if now < dt.datetime.strptime(str(held.get("until")), "%Y-%m-%dT%H:%M"):
+                return held["state"]  # you asked for the screen on or off until the hours next change over
+        except ValueError:
+            pass
     start, end = minutes(display["on"]), minutes(display["off"])
     t = now.hour * 60 + now.minute
     inside = start <= t < end if start <= end else t >= start or t < end

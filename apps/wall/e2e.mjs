@@ -111,6 +111,11 @@ try {
     await open(snapshot({ generated_at: `2026-11-05T${time}:00`, display: { on: '06:00', off: '00:00' } }), { now: `2026-11-05T${time}:00` })
     check(`active hours crossing midnight at ${time}`, await page.evaluate(() => document.getElementById('stage').classList.contains('dark')) === dark)
   }
+  for (const [time, state, dark] of [['03:00', 'on', false], ['06:30', 'on', false], ['12:00', 'off', true], ['22:00', 'off', false]]) {
+    const until = state === 'on' ? '2026-11-05T06:00' : '2026-11-05T22:00'
+    await open(snapshot({ generated_at: `2026-11-05T${time}:00`, display: { on: '06:00', off: '00:00', override: { state, until } } }), { now: `2026-11-05T${time}:00` })
+    check(`theseus wall ${state === 'on' ? 'wake' : 'sleep'} at ${time}`, await page.evaluate(() => document.getElementById('stage').classList.contains('dark')) === dark)
+  }
   await open(snapshot({ display: null }), { now: '2026-11-05T03:00:00' })
   check('no hours means it stays on', !(await page.evaluate(() => document.getElementById('stage').classList.contains('dark'))))
 

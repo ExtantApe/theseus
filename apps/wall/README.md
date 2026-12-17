@@ -47,6 +47,15 @@ theseus wall hours 6am 12am
 
 Outside them the page goes black, and the Pi asks the TV to go to standby. Some TVs need HDMI-CEC turned on in their settings, and if yours doesn't respond, the screen just stays black. `theseus wall hours always` keeps it on.
 
+To have the screen on or asleep right now, outside its hours:
+
+```bash
+theseus wall wake
+theseus wall sleep
+```
+
+Either one lasts until the hours next change over, then the screen follows them again. It works while your Mac sleeps, because the Pi knows when it ends. Setting new hours cancels it.
+
 ## Changing views
 
 `theseus wall view board` changes the view. Until the builder arrives, layouts can be edited by hand in `data/wall-views.json` in your workspace, using a 24 by 14 grid. To start that file from the defaults, run `theseus wall view sectors`.
