@@ -71,9 +71,10 @@ What exists: `tests/test_engine.py` (134 tests, stdlib, run by `scripts/ci-check
 - `engine/tools/local_changes.py` had no tests, though `guard` is the check that keeps an install from overwriting local changes. Added `LocalChangesGuard` (5 tests).
 - Read-only access to personal databases was true in the code but unproven. Added `PersonalDataReadOnly` (3 tests).
 - `engine/tools/intake.py` is new (the Console intake, decided 2026-11-08). Added with `Intake` (6 tests). It isn't wired into the workflows yet.
+- `engine/tools/alarms.py` (2026-12-17, the owner asked for CI tests wherever none existed): `tests/test_alarms.py` (10 tests) covers the time, repeat and on/off shapes the Shortcut sends, tomorrow's alarms, the stale flag, the text view, and that the file is never written.
 
 ### Gaps skipped, and why
-- `alarms.py` (reads a file a Shortcut writes; no writes, nothing sent) and `things_export.py` (one-time migration). Their read-only side is covered by `PersonalDataReadOnly`; parsing details aren't worth a test until they change.
+- `things_export.py` (one-time migration). Its read-only side is covered by `PersonalDataReadOnly`.
 - `ek.swift` beyond the type check: it needs real Reminders and Calendar access, so it can't run in CI. Its writes go through the send guard's rules and the workflows' logging.
 - `mail.py` and `imsg.py` output formatting: covered where it matters (search windows, contacts fallback, seen marks); the rest is presentation.
 - Framework internals of the desktop app (Tauri, Svelte) and trivial getters.
