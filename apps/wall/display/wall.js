@@ -305,7 +305,8 @@ function render() {
 
   const n = now()
   const d = latest && latest.display
-  const dark = !!(d && d.on && d.off && !inWindow(d.on, d.off, n.getHours() * 60 + n.getMinutes()))
+  const held = d && d.override && n < new Date(d.override.until) ? d.override.state : null
+  const dark = held ? held === 'off' : !!(d && d.on && d.off && !inWindow(d.on, d.off, n.getHours() * 60 + n.getMinutes()))
   const ageMinutes = latest ? (n - new Date(latest.generated_at)) / 60000 : 0
   const stale = !!latest && ageMinutes > STALE_MINUTES
   const view = latest && latest.mode === 'titles' ? viewFor(latest) : null

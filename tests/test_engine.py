@@ -1009,6 +1009,33 @@ echo "$last" > "{self.ws}/remote"; cat > "{self.ws}/kit.tgz"; exit "${{FAKE_SETU
         self.wall.set_hours(self.ws, ["8am", "8pm"])
         self.assertEqual(self.snap()["display"], {"on": "08:00", "off": "20:00"}, "counts mode keeps its hours")
 
+    def test_wake_and_sleep_hold_until_the_hours_change_over(self):
+        self.fake_ssh()
+        self.wall.set_hours(self.ws, ["6am", "10pm"])
+        at = lambda h, m=0: dt.datetime(2026, 11, 5, h, m)
+        self.wall.set_override(self.ws, "on", at(23, 15))
+        self.assertEqual(json.loads((self.ws / "data/wall-override.json").read_text()), {"state": "on", "until": "2026-11-06T06:00"}, "until the next changeover, which crosses midnight")
+        self.now = at(23, 30)
+        self.assertEqual(self.snap()["display"], {"on": "06:00", "off": "22:00", "override": {"state": "on", "until": "2026-11-06T06:00"}})
+        self.assertEqual(json.loads((self.run_dir / "wall.json").read_text())["display"]["override"]["state"], "on", "the Pi got it, so it holds while the Mac sleeps")
+        self.now = dt.datetime(2026, 11, 6, 6, 0)
+        self.assertNotIn("override", self.snap()["display"], "a past override is dropped")
+        self.wall.set_override(self.ws, "off", at(12))
+        self.assertEqual(json.loads((self.ws / "data/wall-override.json").read_text())["until"], "2026-11-05T22:00")
+        self.wall.set_override(self.ws, "on", at(12, 5))
+        self.assertFalse((self.ws / "data/wall-override.json").exists(), "asking for what the hours say clears it")
+        self.wall.set_override(self.ws, "off", at(12))
+        self.wall.set_hours(self.ws, ["7am", "9pm"])
+        self.assertFalse((self.ws / "data/wall-override.json").exists(), "new hours start clean")
+        for junk in ('{"state": "maybe", "until": "2026-11-05T22:00"}', '{"state": "on", "until": "soon"}', '{"state": "on", "until": "2026-12-25T22:00"}', "not json"):
+            (self.ws / "data/wall-override.json").write_text(junk)
+            self.now = at(12)
+            self.assertNotIn("override", self.snap()["display"], junk)
+        self.wall.set_hours(self.ws, ["always"])
+        with self.assertRaises(self.wall.WallError):
+            self.wall.set_override(self.ws, "off", at(12))
+        self.assertIn("Usage", self.cli("wake", "now").stderr)
+
     def test_bad_active_hours_send_nothing(self):
         for hours in ('"sometimes"', '{"from": "25:00", "to": "06:00"}', '{"from": "06:00"}', '{"from": "06:00", "to": "06:00"}'):
             (self.ws / "data/wall-views.json").write_text('{"active_hours": %s, "views": [{"name": "x", "layouts": {}}]}' % hours)
@@ -1130,7 +1157,9 @@ class WallReceive(unittest.TestCase):
         off_grid["views"][0]["layouts"]["landscape"][0]["x"] = 99
         titles_in_counts = dict(self.good, mode="counts")
         bad_hours = dict(self.good, display={"on": "6am", "off": "00:00"})
-        for bad in (b"not json", b"[]", {"schema": 2}, dict(self.good, schema=99), too_big, wrong_piece, off_grid, titles_in_counts, bad_hours):
+        bad_override = dict(self.good, display={"on": "06:00", "off": "00:00", "override": {"state": "on", "until": "tomorrow"}})
+        odd_override = dict(self.good, display={"on": "06:00", "off": "00:00", "override": {"state": "dim", "until": "2026-11-05T22:00"}})
+        for bad in (b"not json", b"[]", {"schema": 2}, dict(self.good, schema=99), too_big, wrong_piece, off_grid, titles_in_counts, bad_hours, bad_override, odd_override):
             self.assertNotEqual(self.send(bad), 0)
             self.assertEqual(json.loads((self.run_dir / "wall.json").read_text()), self.good)
 
@@ -1170,6 +1199,16 @@ class WallReceive(unittest.TestCase):
         (self.run_dir / "wall.json").write_text(json.dumps({"display": None}))
         power.main(at(1))
         self.assertEqual(told, ["on", "off", "on"], "always on leaves the TV alone")
+
+        woken = {**hours, "override": {"state": "on", "until": "2026-11-06T06:00"}}
+        self.assertEqual([power.wanted(woken, dt.datetime(2026, 11, 6, h)) for h in (1, 5, 6)], ["on", "on", "on"], "a wake holds until the hours turn it on anyway")
+        slept = {**hours, "override": {"state": "off", "until": "2026-11-05T15:00"}}
+        self.assertEqual([power.wanted(slept, at(h)) for h in (12, 14, 15)], ["off", "off", "on"])
+        self.assertEqual(power.wanted({**hours, "override": {"state": "off", "until": "junk"}}, at(12)), "on", "an override it can't read is ignored")
+        (self.run_dir / "wall.json").write_text(json.dumps({"display": slept}))
+        power.main(at(12))
+        power.main(at(15))
+        self.assertEqual(told, ["on", "off", "on", "off", "on"])
 
     def test_the_hdmi_commands_are_the_ones_in_the_manual(self):
         import importlib.util
