@@ -44,3 +44,19 @@ theseus people themes "Sam"        what you and Sam talk about
 `engine/tools/mcp_server.py` is a local stdio server. Tools: `get_me`, `get_topic`, `get_personality_summary`,
 `get_person_themes`, `get_group_themes`, `propose_change`, plus the test and archive tools when those are installed.
 It reads and suggests only: nothing applies a change, sends anything, or reaches the network.
+
+## The personality test
+
+```
+theseus test start          begin, or pick up where you stopped (type q to stop)
+theseus test results        your latest results in plain words
+theseus test results --history
+```
+
+The IPIP-NEO-120 (Johnson, 2014) has 120 short statements from the public-domain International Personality Item Pool
+(ipip.ori.org). Answers and scores stay in `~/.me/tests/ipip-neo-120/<date>.json`, and a plain summary goes to
+`topics/personality.md`. Scores are 30 facets (4 to 20) and 5 domains (24 to 120). There are no population norms here,
+so "low", "middling" and "high" say where a score sits in its own range, not how you compare with others.
+
+VIA and HEXACO are copyrighted, so they aren't built in. If you take one elsewhere, keep its scores with
+`theseus test import <name> <scores.json>`.
