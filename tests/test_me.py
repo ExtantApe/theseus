@@ -190,6 +190,22 @@ class Proposals(Base):
         self.assertTrue((self.root / ".me.lock").exists())
 
 
+class Slugs(unittest.TestCase):
+    def test_plain_names_stay_readable(self):
+        self.assertEqual(me.slug("Sam Rivera"), "sam-rivera")
+        self.assertEqual(me.slug("Book Club!"), "book-club")
+
+    def test_other_scripts_and_accents_get_a_fingerprint(self):
+        a, b = me.slug("\u30d1\u30f3"), me.slug("\u30e0\u30fc")
+        self.assertRegex(a, r"^name-[0-9a-f]{8}$")
+        self.assertNotEqual(a, b)
+        self.assertRegex(me.slug("Jos\u00e9"), r"^jose-[0-9a-f]{8}$")
+        self.assertNotEqual(me.slug("Jos\u00e9"), me.slug("Jose"))
+        self.assertLessEqual(len(me.slug("x" * 200)), 64)
+        with self.assertRaises(me.StoreError):
+            me.slug("  ")
+
+
 class Themes(Base):
     def test_round_trip_and_since(self):
         lines = [me.theme_line("school | pickups", "2026-01-02", "2026-03-04", 7, ["imessage:1", "imessage:9"]),
