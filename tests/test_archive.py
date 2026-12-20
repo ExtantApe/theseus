@@ -97,8 +97,12 @@ class FakeBeeper:
         self.calls.append(path)
         if path == "/v1/accounts":
             return [{"accountID": "instagramgo", "network": "Instagram", "user": {"id": "me"}},
+                    {"accountID": "facebookgo.1", "network": "Facebook", "user": {"id": "me"}},
                     {"accountID": "telegram", "network": "Telegram", "user": {"id": "me"}}]
         if path == "/v1/chats/search":
+            if params["accountIDs"] == ["facebookgo.1"]:
+                self.facebook = True
+                return {"items": [], "hasMore": False}
             assert params["accountIDs"] == ["instagramgo"]
             return {"items": [{"id": "!ig1:beeper.local", "type": "single", "title": "Sam Rivera", "lastActivity": "2026-03-04T10:00:00Z",
                                "participants": {"items": [{"id": "@me", "isSelf": True}, {"id": "@sam", "username": "samr"}]}}],
@@ -132,6 +136,8 @@ class Archive(unittest.TestCase):
         api = FakeBeeper()
         self.assertEqual(archive.sync_beeper(self.con, archive.config(), api), 2)
         self.assertFalse(any("telegram" in c for c in api.calls))
+        self.assertTrue(getattr(api, "facebook", False), "Messenger is the Facebook network in Beeper")
+        self.assertEqual(archive.network_source("Facebook"), "messenger")
         rows = self.con.execute("SELECT DISTINCT source, account FROM messages ORDER BY source").fetchall()
         self.assertEqual([tuple(r) for r in rows], [("imessage", "this-mac"), ("instagram", "instagramgo")])
         sam = self.con.execute("SELECT count(DISTINCT c.id) n FROM conversations c JOIN people p ON p.id = c.person_id WHERE p.slug = 'sam-rivera'").fetchone()

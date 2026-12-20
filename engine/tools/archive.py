@@ -254,6 +254,8 @@ def network_source(network: str) -> str:
 def sync_beeper(con, cfg: dict, api: Beeper | None = None, max_pages: int = 200) -> int:
     api = api or Beeper(cfg)
     wanted = [w.lower() for w in cfg["beeper_networks"]]
+    if "messenger" in wanted:
+        wanted.append("facebook")   # Beeper lists Messenger as the Facebook network
     accounts = api.get("/v1/accounts")
     accounts = accounts.get("items", accounts) if isinstance(accounts, dict) else accounts
     changed = 0
