@@ -54,6 +54,10 @@ IN TERMINAL
   theseus wall hours 6am 12am when that screen is on and when it sleeps
   theseus wall wake|sleep     that screen on or asleep now, until its hours next change over
   theseus wall off            clear that screen and stop sending to it
+  theseus me [show <topic>]   your profile, read by every assistant on this Mac (instant)
+  theseus me propose <target> "<text>"   suggest an addition; theseus me review to say yes or no
+  theseus people themes <name> what you and one person talk about: labels and dates, never quotes
+  theseus test start|resume|results   the IPIP-NEO-120 personality test, in as many sittings as you like
   theseus sync                sync now
   theseus morning             run the morning briefing now
   theseus version             the installed version

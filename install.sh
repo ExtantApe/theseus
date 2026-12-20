@@ -9,6 +9,7 @@
 #   ./install.sh --channel     keep an iMessage channel session running (text Theseus from your phone; opt-in)
 #   ./install.sh --grant       ask macOS for Calendar/Reminders/Notes access for the background jobs (also part of --schedule)
 #   ./install.sh --unschedule  remove the scheduled jobs (and the channel session)
+#   ./install.sh --me          make your profile (~/.me), and give every Claude Code session on this Mac the theseus MCP server and skill
 # Workspace location: set THESEUS_HOME to change it.
 set -e
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -282,6 +283,20 @@ print("Channel session running. Text yourself \"status\" to try it. Log: logs/ch
 PY
 }
 
+me_profile() {   # the ~/.me profile, the theseus MCP server (user scope) and the theseus skill. Safe to re-run; never overwrites the profile.
+  local imp=""; [[ -f "$WS/profile.md" ]] && imp="--import"
+  /usr/bin/python3 "$WS/engine/tools/me.py" me init $imp
+  local claude_bin; claude_bin="$(command -v claude || echo "$HOME/.local/bin/claude")"
+  if [[ -x "$claude_bin" ]]; then
+    "$claude_bin" mcp remove --scope user theseus >/dev/null 2>&1 || true
+    "$claude_bin" mcp add --scope user theseus -- /usr/bin/python3 "$WS/engine/tools/mcp_server.py" && echo "MCP server 'theseus' added for every session."
+  else
+    echo "Claude Code isn't installed, so the MCP server wasn't added. Later: claude mcp add --scope user theseus -- /usr/bin/python3 $WS/engine/tools/mcp_server.py"
+  fi
+  local skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/theseus"
+  mkdir -p "$skills" && cp "$WS/engine/skills/theseus/SKILL.md" "$skills/SKILL.md" && echo "Skill copied to $skills."
+}
+
 case "$MODE" in
   install)    copy_engine; link_command; build_ek; checks || true
               echo; echo "✅ Theseus installed at $WS"
@@ -296,5 +311,6 @@ case "$MODE" in
   --channel)  channel ;;
   --remote)   remote ;;
   --grant)    grant ;;
+  --me)       copy_engine; link_command; me_profile ;;
   *) echo "Unknown option $MODE"; exit 2 ;;
 esac
