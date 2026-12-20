@@ -10,6 +10,7 @@ Python 3.9+ standard library only.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -59,10 +60,14 @@ def store_root() -> Path:
 
 
 def slug(name: str) -> str:
-    s = SLUG_RE.sub("-", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()).strip("-")
-    if not s:
-        raise StoreError(f"'{name}' doesn't make a usable name.")
-    return s[:64]
+    s = SLUG_RE.sub("-", unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()).strip("-")[:55].strip("-")
+    if not s or s != SLUG_RE.sub("-", name.lower()).strip("-")[:55].strip("-"):
+        # Names in other scripts, or with letters lost on the way to ASCII, get a short fingerprint so two never share a folder.
+        tag = hashlib.sha256(unicodedata.normalize("NFC", name.strip()).encode()).hexdigest()[:8]
+        s = f"{s}-{tag}" if s else f"name-{tag}"
+    if not name.strip():
+        raise StoreError("A name can't be empty.")
+    return s
 
 
 class Store:
