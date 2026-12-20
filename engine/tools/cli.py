@@ -351,6 +351,9 @@ def main():
     elif command == "wall":
         import wall  # only when asked: most people have no screen, and it needs nothing else here
         wall.main(rest)
+    elif command in ("me", "people", "groups", "test"):
+        import me  # the ~/.me profile; it reads nothing from the to-do list
+        me.main(args, ws)
     elif command == "today" and not rest:
         today(ws)
     elif command == "texts":
