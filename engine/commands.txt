@@ -58,6 +58,8 @@ IN TERMINAL
   theseus me propose <target> "<text>"   suggest an addition; theseus me review to say yes or no
   theseus people themes <name> what you and one person talk about: labels and dates, never quotes
   theseus test start|resume|results   the IPIP-NEO-120 personality test, in as many sittings as you like
+  theseus archive search "words" [--person NAME] [--since DATE]   search every message you've kept
+  theseus archive sync|rollup|status  pull new messages, build summaries, see what's there
   theseus sync                sync now
   theseus morning             run the morning briefing now
   theseus version             the installed version

@@ -10,6 +10,7 @@
 #   ./install.sh --grant       ask macOS for Calendar/Reminders/Notes access for the background jobs (also part of --schedule)
 #   ./install.sh --unschedule  remove the scheduled jobs (and the channel session)
 #   ./install.sh --me          make your profile (~/.me), and give every Claude Code session on this Mac the theseus MCP server and skill
+#   ./install.sh --archive     the message archive's daily sync and backup, and its quarterly restore test
 # Workspace location: set THESEUS_HOME to change it.
 set -e
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; [[ -d "$SRC/engine" ]] || SRC="$(dirname "$SRC")"
@@ -23,7 +24,7 @@ if [[ $ON_MAC == 0 && -z "${THESEUS_SKIP_MAC:-}" ]]; then echo "Theseus runs on 
 
 uid() { id -u; }
 if [[ "$MODE" == "--unschedule" ]]; then
-  for j in morning nightly sync check channel remote watchdog wall; do
+  for j in morning nightly sync check channel remote watchdog wall archive archive-restore; do
     p="$HOME/Library/LaunchAgents/com.theseus.$j.plist"
     launchctl bootout "gui/$(uid)" "$p" 2>/dev/null || true; rm -f "$p"
   done
@@ -283,6 +284,25 @@ print("Channel session running. Text yourself \"status\" to try it. Log: logs/ch
 PY
 }
 
+archive_jobs() {   # daily sync, rollups and backup at 4:30am; a restore test on the 1st of Jan, Apr, Jul and Oct
+  mkdir -p "$WS/archive" "$WS/logs" && chmod 700 "$WS/archive"
+  /usr/bin/python3 - "$WS" <<'PY'
+import sys, plistlib, pathlib, subprocess, os
+ws = pathlib.Path(sys.argv[1])
+jobs = {"com.theseus.archive": (["daily"], {"Hour": 4, "Minute": 30}),
+        "com.theseus.archive-restore": (["restore-test"], [{"Month": m, "Day": 1, "Hour": 10, "Minute": 0} for m in (1, 4, 7, 10)])}
+for label, (args, when) in jobs.items():
+    p = pathlib.Path.home() / "Library/LaunchAgents" / f"{label}.plist"; p.parent.mkdir(parents=True, exist_ok=True)
+    plistlib.dump({"Label": label, "ProgramArguments": ["/usr/bin/python3", str(ws / "engine/tools/archive.py"), *args],
+                   "EnvironmentVariables": {"THESEUS_HOME": str(ws), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
+                   "StartCalendarInterval": when, "StandardOutPath": str(ws / f"logs/{label}.log"),
+                   "StandardErrorPath": str(ws / f"logs/{label}.log")}, p.open("wb"))
+    subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(p)], capture_output=True)
+    subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(p)], check=True)
+print("Archive jobs scheduled. Backups wait until the keys are set up (docs/ARCHIVE.md).")
+PY
+}
+
 me_profile() {   # the ~/.me profile, the theseus MCP server (user scope) and the theseus skill. Safe to re-run; never overwrites the profile.
   local imp=""; [[ -f "$WS/profile.md" ]] && imp="--import"
   /usr/bin/python3 "$WS/engine/tools/me.py" me init $imp
@@ -312,5 +332,6 @@ case "$MODE" in
   --remote)   remote ;;
   --grant)    grant ;;
   --me)       copy_engine; link_command; me_profile ;;
+  --archive)  copy_engine; link_command; archive_jobs ;;
   *) echo "Unknown option $MODE"; exit 2 ;;
 esac
