@@ -84,10 +84,26 @@ def keychain_token(service: str) -> str | None:
     return tok or None
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect, so the key is never carried to another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirect to {newurl} refused", headers, fp)
+
+
+def make_opener():
+    """An opener with no proxy (so a proxy set in the environment or System Settings never sees the
+    key) and no redirects. Beeper Desktop answers on 127.0.0.1 directly, so it needs neither."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+
+
+OPENER = make_opener()
+
+
 def urlopen_transport(method, url, headers, body, timeout):
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with OPENER.open(req, timeout=timeout) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.read()
@@ -141,6 +157,8 @@ class Client:
         if status == 401:
             raise BeeperError("Beeper refused the key (401). Make a new read-only key in Beeper Desktop "
                               "→ Settings → Developer and save it in Keychain.")
+        if 300 <= status < 400:
+            raise BeeperError(f"Beeper {path} → {status}: redirects are refused, so the key stays on this Mac")
         if status >= 400:
             msg = (data or {}).get("message") if isinstance(data, dict) else None
             raise BeeperError(f"Beeper {path} → {status}: {msg or 'error'}")

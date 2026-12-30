@@ -1,10 +1,14 @@
 """Tests for the read-only Beeper reader. Stdlib only: python3 tests/test_beeper.py.
 Nothing here talks to Beeper: a fake transport answers with made-up chats."""
 import datetime as dt
+import http.server
 import json
+import os
 import sys
+import threading
 import unittest
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -192,6 +196,81 @@ class Lookup(unittest.TestCase):
         rows = make(Fake()).search("dinner")
         self.assertEqual(rows[0]["chat"], "Sam Rivera")
         self.assertEqual(rows[0]["account"], "Facebook")
+
+
+class Transport(unittest.TestCase):
+    """The real transport: no proxy, no redirects. Uses throwaway servers on 127.0.0.1."""
+
+    def serve(self, handler_cls):
+        srv = http.server.HTTPServer(("127.0.0.1", 0), handler_cls)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        return srv.server_address[1]
+
+    def test_opener_has_no_proxy_and_refuses_redirects(self):
+        kinds = [type(h) for h in bp.OPENER.handlers]
+        self.assertIn(bp.NoRedirect, kinds)
+        self.assertNotIn(urllib.request.HTTPRedirectHandler, kinds)
+        # An empty ProxyHandler replaces the default one and registers nothing, so no proxy is left.
+        self.assertFalse([h for h in bp.OPENER.handlers
+                          if isinstance(h, urllib.request.ProxyHandler) and getattr(h, "proxies", {})])
+
+    def test_redirect_is_not_followed(self):
+        seen = []
+
+        class Target(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(200); self.end_headers(); self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+
+        tport = self.serve(Target)
+
+        class Redirector(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{tport}/v1/accounts")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        c = bp.Client(f"http://127.0.0.1:{self.serve(Redirector)}", token="secret-test-token")
+        with self.assertRaises(bp.BeeperError):
+            c.get("/v1/accounts")
+        self.assertEqual(seen, [], "the redirect target must never be called")
+
+    def test_proxy_in_environment_is_ignored(self):
+        hits = []
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hits.append(self.path)
+                self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers()
+                self.wfile.write(b"[]")
+
+            def log_message(self, *a):
+                pass
+
+        port = self.serve(Api)
+        keys = ("http_proxy", "HTTP_PROXY", "no_proxy", "NO_PROXY")
+        old = {k: os.environ.get(k) for k in keys}
+        os.environ["http_proxy"] = os.environ["HTTP_PROXY"] = "http://127.0.0.1:9"  # nothing listens there
+        os.environ.pop("no_proxy", None); os.environ.pop("NO_PROXY", None)
+        try:
+            opener = bp.make_opener()  # built while the proxy is set, as a real run would be
+            with opener.open(urllib.request.Request(f"http://127.0.0.1:{port}/v1/accounts"), timeout=5) as r:
+                self.assertEqual(r.status, 200)
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(hits, ["/v1/accounts"])
 
 
 if __name__ == "__main__":
