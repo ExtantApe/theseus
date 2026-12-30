@@ -2,7 +2,7 @@
 
 Every conversation you keep, from every source and account, in one SQLite file with full-text search:
 `~/Theseus/archive/archive.db` (folder readable only by you). It never sends anything, and it reads only this Mac:
-Messages through `engine/tools/imsg.py`, and Beeper Desktop's API on 127.0.0.1. Claude is called only to write summaries.
+Messages through `engine/tools/imsg.py`, Beeper Desktop's API on 127.0.0.1, and Gmail through Google's official API. Claude is called only to write summaries.
 
 ## What's in it
 
@@ -20,7 +20,7 @@ Messages through `engine/tools/imsg.py`, and Beeper Desktop's API on 127.0.0.1. 
 |---|---|---|
 | iMessage and SMS | `imsg.py`, a read-only snapshot of `~/Library/Messages/chat.db` | on |
 | Messenger, Instagram | Beeper Desktop's local API (read only, token in the Keychain item `beeper-token`) | on |
-| Gmail, several accounts | planned next | not yet |
+| Gmail, several accounts | Google's official Gmail API, read-only scope; each account signs in once | on once signed in |
 
 Preference order for a new source: an official connector, then an official API or export, then local files, then Beeper.
 Free Beeper has five account slots; Messenger and Instagram come first (`beeper_networks` in the config).
@@ -28,7 +28,8 @@ Free Beeper has five account slots; Messenger and Instagram come first (`beeper_
 ## Commands
 
 ```
-theseus archive sync [--source imessage|beeper]
+theseus archive sync [--source imessage|beeper|gmail]
+theseus archive gmail-login you@example.com
 theseus archive rollup [--since 2026-01-01] [--max 30]
 theseus archive search "hike" --person "Sam" --since 2026-03-01
 theseus archive status
@@ -38,9 +39,35 @@ theseus groups refresh "Book Club"  group-level themes only
 
 MCP tools: `search_archive`, `get_rollup`.
 
+## Gmail
+
+Gmail comes in through Google's own API with the read-only scope (`gmail.readonly`). Theseus can't send, label, move or mark
+anything. One conversation per Gmail thread. Spam, trash, drafts, chats, Promotions, Social and Forums are left out
+(`gmail_skip_categories`). The first sync of an account reaches back `gmail_backfill_days` (365) and fetches at most
+`gmail_max_per_run` (2,000) messages a run, so a big mailbox fills in over a few days.
+
+Setting it up needs your Google sign-in, once:
+
+1. In Google Cloud Console, create a project, turn on the **Gmail API**, and set up the OAuth consent screen (External).
+   Add each Gmail address you'll use as a test user, then press **Publish app**. Google expires sign-ins for apps left in
+   "Testing" after 7 days. Google will warn that the app isn't verified; that's expected for your own app.
+2. Create an OAuth client of type **Desktop app** and download its JSON.
+3. Put it in the Keychain and delete the download:
+   ```bash
+   security add-generic-password -U -s theseus-gmail-client -a oauth -w "$(cat ~/Downloads/client_secret_*.json)"
+   rm ~/Downloads/client_secret_*.json
+   ```
+4. Sign each account in. A browser opens; only the refresh key is kept, in the Keychain (item `theseus-gmail`):
+   ```bash
+   theseus archive gmail-login you@example.com
+   ```
+5. List the accounts in `~/Theseus/archive/config.json`, for example `{"gmail_accounts": ["you@example.com", "work@example.com"]}`.
+
+To stop: remove the address from `gmail_accounts`, and remove Theseus at myaccount.google.com → Security → Third-party access.
+
 ## The daily job and the restore test
 
-`./install.sh --archive` schedules `archive.py daily` at 4:30am (sync, rollups, backup) and `archive.py restore-test`
+`./install.sh --archive` (after `./install.sh --update`; it never replaces the installed engine) schedules `archive.py daily` at 4:30am (sync, rollups, backup) and `archive.py restore-test`
 at 10am on the 1st of January, April, July and October. A failed restore test exits 1, logs to
 `logs/com.theseus.archive-restore.log`, and leaves `archive/RESTORE-TEST-FAILED.txt` until a test passes.
 
