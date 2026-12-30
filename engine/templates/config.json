@@ -11,7 +11,8 @@
     "clickup": false,
     "slack_email_bridge": false,
     "slack": false,
-    "ariadne": false
+    "ariadne": false,
+    "beeper": false
   },
   "email_source": "connector",
   "email_accounts": [
@@ -123,5 +124,11 @@
     "enabled": true,
     "name": "Theseus",
     "host": "terminal"
+  },
+  "beeper": {
+    "url": "http://127.0.0.1:23373",
+    "keychain_service": "beeper-token",
+    "accounts": [],
+    "skip_networks": ["Beeper", "iMessage", "SMS"]
   }
 }

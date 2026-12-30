@@ -17,6 +17,7 @@ node --test apps/reply-board/test/*.test.mjs
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_engine.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_skylight_sync.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_eta.py
+PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_beeper.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_alarms.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_me.py
 PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 tests/test_ipip.py

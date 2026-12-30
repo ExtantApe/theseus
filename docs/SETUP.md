@@ -50,6 +50,13 @@ Then in Claude Code run `/mcp` and finish signing in to each Google or Microsoft
 
 ## 3. Optional add-ons
 
+**Beeper** (Messenger, Instagram and other chats, read only; Theseus never sends through it):
+1. Install Beeper Desktop, sign in, and connect the networks you want. Texts stay with Theseus's own Messages reader, so don't spend a Beeper network slot on iMessage or SMS.
+2. In Beeper Desktop → Settings → Developer, turn on the Desktop API and make a key with **read** access only.
+3. Save it in Keychain: `security add-generic-password -s beeper-token -a beeper -w` (it asks for the key).
+4. Set `"beeper": true` under `integrations` in config.json. For several accounts on one network, give each a label in `beeper.accounts` (`{"account_id": "…", "label": "Personal Messenger"}`; `python3 engine/tools/beeper.py accounts` lists the ids).
+5. Check it: `python3 engine/tools/beeper.py doctor` should say the key is read-only.
+
 **ClickUp** (official connector; you sign in through ClickUp):
 ```bash
 claude mcp add --transport http --scope user clickup https://mcp.clickup.com/mcp

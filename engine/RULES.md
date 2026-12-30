@@ -54,6 +54,7 @@ instead of making it for them.
 | Source | How | Integration flag |
 |---|---|---|
 | Texts (iMessage + SMS) | `python3 engine/tools/imsg.py …` (`missed`, `thread`, `export`, `search`, `stats`, `style`, `sync-status`, `who`) | `texts` |
+| Messenger, Instagram and other chats bridged by Beeper Desktop (read-only key; texts never go through Beeper) | `python3 engine/tools/beeper.py …` (`doctor`, `accounts`, `missed`, `thread`, `search`) | `beeper` |
 | Reminders | `bin/ek reminders / add-reminder / complete / update` (IDs are stable; store them) | `reminders` |
 | Calendar, Apple (every account synced into the Calendar app) | `bin/ek events / add-event` | `calendar` with `calendar_source: "apple"` |
 | Calendar, connector (e.g. Google Calendar via Composio) | the connector's calendar tools | `calendar` with `calendar_source: "connector"` |
@@ -313,7 +314,7 @@ Then republish with Jot here cleared (log what was ingested in data/log.md). App
 by scripts, so the note uses typed ☐ characters. Tell the user once: "change ☐ to x (or type done:) to check something off."
 
 ### `/nightly` (scheduled per day: ~2.5 h before that day's bed time)
-1. **Health check** every enabled service → `data/health.json` (including Remote Control, §5a): `imsg.py doctor`, `mail.py doctor` (Apple Mail only), `ek access`,
+1. **Health check** every enabled service → `data/health.json` (including Remote Control, §5a): `imsg.py doctor`, `beeper.py doctor` (if `beeper` is on), `mail.py doctor` (Apple Mail only), `ek access`,
    `notes.py inbox`, `alarms.py`, and one cheap read per connector account (every email and calendar account listed, Skylight). ClickUp's check is the read in step 2.
    If anything fails, add a "⚠️ Needs attention" section at the top of the Today note with the fix steps from docs/SETUP.md.
 2. Today-note read-back, then a full scan and sync with auto-detection, plus the inbox.
