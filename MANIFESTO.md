@@ -37,11 +37,11 @@ If a safety check can't reach a decision, the answer is no.
 
 ## What every app does
 
-**Just open it.** Opening the app once is the whole setup. It doesn't need Claude or Terminal open. It opens at login, reopens after a crash, and stays closed if you quit it, until you open it again or restart.
+**Just open it.** Opening the app is the whole setup. It doesn't need Claude or Terminal open.
 
-**Asks only when it must.** If it's missing something, its window opens and says what, and what to do. It never fails silently and never leaves you with only a menu bar icon.
+**Asks only when it must.** If it's missing something, its window opens and says what, and what to do. It never fails silently.
 
-**Works in the background, quietly.** It lives in the menu bar, and closing the window only hides it. Unattended work is limited to what's safe with nobody watching.
+**Runs only while it's open.** A menu bar icon shows while the app is open, and closing the window quits it. Nothing is left running in the background, and unattended work is limited to what's safe with nobody watching.
 
 **Keeps what it's given.** Saved as you go, written whole so a crash can't leave half a file, and never lost because something else was running. Updates keep your macOS permissions.
 

@@ -3,11 +3,40 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
   contents: read
+# One run per branch or pull request: a newer push cancels the older run (standards ci.md).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 jobs:
+  changes:
+    # Says whether anything beyond docs changed, so the long app build can skip docs-only pull requests.
+    # The leak check job never skips: docs can leak too.
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest  # github-hosted: public repo
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -n "$BASE" ] && git diff --name-only "$BASE" HEAD > changed.txt 2>/dev/null && [ -s changed.txt ] && ! grep -qvE '(\.md$|^docs/)' changed.txt; then
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          fi
   checks:
-    runs-on: macos-latest
+    if: github.event.pull_request.draft != true
+    runs-on: macos-latest  # github-hosted: public repo
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,7 +49,9 @@ jobs:
   wall-sim:
     # The wall display from Mac-side command to screen, against a simulated Pi. Linux here, because macOS runners have no Docker.
     # It takes several minutes, so it only runs when something it covers has changed. Anything unsure runs it.
-    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest  # github-hosted: public repo
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +71,10 @@ jobs:
         env:
           WALL_SIM_RELEASE: trixie
   app:
-    runs-on: macos-latest
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest  # github-hosted: public repo
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

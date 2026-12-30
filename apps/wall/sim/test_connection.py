@@ -463,9 +463,11 @@ def scenario(sim):
     pi("apt-get", "install", "-y", "-qq", "--no-install-recommends", "grim", "python3-pil", timeout=300)
     # With no GPU here, the service has been retrying all along, which is what it's meant to do. Now give it an output it can use.
     sim_conf = "[Service]\\nEnvironment=WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1\\n"
-    if os.environ.get("CI"):
-        # A privileged container shares the host's consoles, and GitHub's host can hold /dev/tty1. A headless output needs no console,
-        # so in CI the service is given none. The console settings are checked above as text; only a real Pi tests them for real.
+    others = run("docker", "ps", "-q", "--filter", "name=theseus-wall-sim-").stdout.split()
+    if os.environ.get("CI") or len(others) > 1:
+        # A privileged container shares the host's consoles, and GitHub's host can hold /dev/tty1, as can another simulated Pi
+        # running at the same time (K18). A headless output needs no console, so then the service is given none.
+        # The console settings are checked above as text; only a real Pi tests them for real.
         sim_conf += "StandardInput=null\\nTTYPath=\\nTTYReset=no\\nTTYVHangup=no\\n"
     pi_sh(f"systemctl stop theseus-wall-screen.service; systemctl reset-failed theseus-wall-screen.service; mkdir -p /etc/systemd/system/theseus-wall-screen.service.d && printf '{sim_conf}' > /etc/systemd/system/theseus-wall-screen.service.d/sim.conf && systemctl daemon-reload && systemctl start --no-block theseus-wall-screen.service")
     uid = pi("id", "-u", "kiosk").stdout.strip()
