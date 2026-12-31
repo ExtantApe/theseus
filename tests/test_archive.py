@@ -217,5 +217,158 @@ class Archive(unittest.TestCase):
         self.assertIsNone(self.con.execute("SELECT id FROM people WHERE slug = 'samr-ig'").fetchone())
 
 
+def gmail_msg(mid, thread, when, frm, to, subject, body, labels=("INBOX",), html=False, attachment=None):
+    data = base64.urlsafe_b64encode(body.encode()).decode().rstrip("=")
+    part = {"mimeType": "text/html" if html else "text/plain", "body": {"data": data}}
+    parts = [part] + ([{"mimeType": "application/pdf", "filename": attachment, "body": {"attachmentId": "a1"}}] if attachment else [])
+    return {"id": mid, "threadId": thread, "labelIds": list(labels), "internalDate": str(int(when.timestamp() * 1000)),
+            "payload": {"mimeType": "multipart/mixed", "parts": parts,
+                        "headers": [{"name": "From", "value": frm}, {"name": "To", "value": to}, {"name": "Subject", "value": subject}]}}
+
+
+class FakeGmail:
+    """Stands in for gmail_source.Gmail. Newest first, like the real list call."""
+    queries = []
+
+    def __init__(self, account, store):
+        self.account, self.store = account, store
+
+    def list_ids(self, query, limit):
+        FakeGmail.queries.append(query)
+        ids = sorted(self.store, key=lambda i: -int(self.store[i]["internalDate"]))
+        return iter(ids[:limit])
+
+    def message(self, mid):
+        return self.store[mid]
+
+
+NOW = dt.datetime.now(dt.timezone.utc)
+MAIL = {
+    "a@example.com": {
+        "m1": gmail_msg("m1", "t1", NOW - dt.timedelta(days=3), "Sam Rivera <sam@example.com>", "a@example.com", "Hike", "Trailhead at 8?"),
+        "m2": gmail_msg("m2", "t1", NOW - dt.timedelta(days=2), "a@example.com", "sam@example.com", "Re: Hike", "<p>Yes &amp; bring water</p>",
+                        labels=("SENT",), html=True, attachment="map.pdf"),
+        "m3": gmail_msg("m3", "t2", NOW - dt.timedelta(days=1), "Shop <deals@example.com>", "a@example.com", "Sale", "50% off",
+                        labels=("INBOX", "CATEGORY_PROMOTIONS")),
+        "m4": gmail_msg("m4", "t3", NOW - dt.timedelta(hours=5), "x@example.com", "a@example.com", "Spam", "win", labels=("SPAM",)),
+    },
+    "b@example.com": {
+        "n1": gmail_msg("n1", "u1", NOW - dt.timedelta(days=1), "Pat <pat@example.com>", "b@example.com, sam@example.com", "Plans", "Group plans"),
+    },
+}
+
+
+class Gmail(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.con = archive.connect(T / "gmail.db")
+
+    def test_parse(self):
+        import gmail_source
+        m = gmail_source.parse(MAIL["a@example.com"]["m2"], "a@example.com")
+        self.assertTrue(m["from_me"])
+        self.assertEqual(m["others"], ["sam@example.com"])
+        self.assertIn("Yes & bring water", m["text"])
+        self.assertTrue(m["text"].startswith("Subject: Re: Hike"))
+        self.assertEqual(m["attachments"], "map.pdf")
+        self.assertIsNone(gmail_source.parse(MAIL["a@example.com"]["m4"], "a@example.com"))
+
+    def test_sync_two_accounts_skips_promotions_and_spam(self):
+        cfg = {**archive.config(), "gmail_accounts": ["A@example.com", "b@example.com"], "gmail_max_per_run": 100}
+        n = archive.sync_gmail(self.con, cfg, make=lambda acc: FakeGmail(acc, MAIL[acc]))
+        self.assertEqual(n, 3)
+        self.assertTrue(all("-category:promotions" in q and "-in:spam" in q for q in FakeGmail.queries))
+        rows = self.con.execute("SELECT account, source_msg_id FROM messages WHERE source = 'gmail' ORDER BY source_msg_id").fetchall()
+        self.assertEqual([tuple(r) for r in rows], [("a@example.com", "m1"), ("a@example.com", "m2"), ("b@example.com", "n1")])
+        conv = self.con.execute("SELECT * FROM conversations WHERE source = 'gmail' AND source_conv_id = 't1'").fetchone()
+        self.assertEqual(conv["is_group"], 0)
+        group = self.con.execute("SELECT is_group FROM conversations WHERE source_conv_id = 'u1'").fetchone()
+        self.assertEqual(group["is_group"], 1)
+        self.assertEqual(archive.sync_gmail(self.con, cfg, make=lambda acc: FakeGmail(acc, MAIL[acc])), 0, "a second run adds nothing")
+
+    def test_backfill_continues_over_runs(self):
+        con = archive.connect(T / "gmail-backfill.db")
+        cfg = {**archive.config(), "gmail_accounts": ["a@example.com"], "gmail_max_per_run": 1}
+        make = lambda acc: FakeGmail(acc, MAIL[acc])
+        archive.sync_gmail(con, cfg, make=make)
+        self.assertIsNone(archive.get_cursor(con, "gmail", "a@example.com", "_backfill"))
+        for _ in range(4):
+            archive.sync_gmail(con, cfg, make=make)
+        self.assertEqual(archive.get_cursor(con, "gmail", "a@example.com", "_backfill"), "done")
+        self.assertEqual(con.execute("SELECT count(*) FROM messages").fetchone()[0], 2)
+        self.assertEqual(con.execute("SELECT count(*) FROM skipped").fetchone()[0], 2, "promotion and spam are remembered, not refetched")
+
+    def test_no_sign_in_is_a_clear_error(self):
+        import gmail_source
+        if gmail_source.keychain_get(gmail_source.TOKEN_ITEM, "nobody@example.com"):
+            self.skipTest("a token exists for the test address")
+        with self.assertRaises(gmail_source.GmailError):
+            gmail_source.Gmail("nobody@example.com", creds={"client_id": "x", "client_secret": "y"}, fetch=lambda *a: {})
+
+    def test_keychain_lookup_keeps_each_flag_with_its_value(self):
+        import gmail_source
+        from unittest import mock
+        seen = []
+
+        def run(args, **kw):
+            seen.append(args)
+            return mock.Mock(returncode=0, stdout="secret\n")
+        with mock.patch.object(gmail_source.subprocess, "run", run):
+            self.assertEqual(gmail_source.keychain_get("theseus-gmail", "a@example.com"), "secret")
+            gmail_source.keychain_get("theseus-gmail-client")
+        with_account, without = seen
+        self.assertEqual(with_account[with_account.index("-s") + 1], "theseus-gmail")
+        self.assertEqual(with_account[with_account.index("-a") + 1], "a@example.com")
+        self.assertEqual(with_account[-1], "-w")
+        self.assertEqual(without[without.index("-s") + 1], "theseus-gmail-client")
+        self.assertNotIn("-a", without)
+
+    def test_token_refresh_uses_the_fetcher(self):
+        import gmail_source
+        seen = []
+
+        def fetch(url, data=None, token=None):
+            seen.append((url, token))
+            if url == gmail_source.TOKEN_URL:
+                return {"access_token": "tok"}
+            return {"messages": [{"id": "z"}]}
+        g = gmail_source.Gmail("a@example.com", fetch=fetch, refresh_token="r", creds={"client_id": "x", "client_secret": "y"})
+        self.assertEqual(list(g.list_ids("after:1", 10)), ["z"])
+        self.assertEqual(seen[1][1], "tok")
+        self.assertTrue(seen[1][0].startswith(gmail_source.API + "/messages?"))
+
+
+class RollupCap(unittest.TestCase):
+    def test_calls_stop_at_the_cap(self):
+        con = archive.connect(T / "cap.db")
+        cid = archive.conversation(con, "imessage", "x", "c", "Cap", False, None)
+        for d in range(10):
+            archive.upsert_message(con, {"source": "imessage", "account": "x", "source_msg_id": f"m{d}", "conv_id": cid,
+                                         "sent_at": f"2026-01-{d + 10:02d}T12:00:00Z", "from_me": True, "sender_handle": None,
+                                         "sender_name": None, "text": "hi", "attachments": "", "edited": False, "unsent": False})
+        calls = []
+
+        def fake(prompt):
+            calls.append(prompt)
+            return [{"topic": "t", "summary": "s", "ids": [0]}]
+        archive.rollup(con, max_days=30, summarize=fake, max_calls=8)
+        self.assertLessEqual(len(calls), 8)
+        self.assertEqual(con.execute("SELECT count(*) FROM rollups WHERE level = 'day'").fetchone()[0], 2)
+
+
+class Installer(unittest.TestCase):
+    def test_me_and_archive_never_replace_the_engine(self):
+        import subprocess
+        ws = T / "old-ws"
+        (ws / "engine/tools").mkdir(parents=True, exist_ok=True)
+        (ws / "engine/tools/local_only.py").write_text("# mine\n")
+        for flag in ("--me", "--archive"):
+            r = subprocess.run(["bash", str(ROOT / "install.sh"), flag], capture_output=True, text=True,
+                               env={**os.environ, "THESEUS_HOME": str(ws), "THESEUS_SKIP_MAC": "1"})
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("--update first", r.stdout)
+            self.assertTrue((ws / "engine/tools/local_only.py").exists())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

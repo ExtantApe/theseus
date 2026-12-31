@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The message archive: every conversation, from every source and account, in one SQLite file with full-text search.
 
-Lives in ~/Theseus/archive/ (folder 0700, files 0600), never inside ~/.me. Read only: it never sends, and it reaches nothing
-but this Mac (chat.db through imsg.py, and Beeper Desktop's API on 127.0.0.1). Claude is called only to write summaries.
+Lives in ~/Theseus/archive/ (folder 0700, files 0600), never inside ~/.me. Read only: it never sends. It reads chat.db through
+imsg.py, Beeper Desktop's API on 127.0.0.1, and Gmail through Google's official API (read-only scope, accounts you sign in).
+Claude is called only to write summaries.
 
-  archive.py sync [--source imessage|beeper]   pull what's new since the last sync
+  archive.py sync [--source imessage|beeper|gmail]   pull what's new since the last sync
+  archive.py gmail-login <address>             sign one Gmail account in, once (opens the browser)
   archive.py rollup [--since DATE] [--max N]   summaries by day per conversation and topic, then week, month, year
   archive.py search "<words>" [--person NAME] [--source S] [--since DATE] [--until DATE]
   archive.py backup                            one text file per source per day, encrypted with age to three recipients
@@ -48,6 +50,11 @@ DEFAULTS = {
     "identity_keychain": "theseus-archive-age",           # the daily key's private half, in the login Keychain
     "push": False,                   # commit and push the backup repo after each backup; turned on after the first push by hand
     "rollup_days_per_run": 14,
+    "rollup_max_calls": 120,         # Claude calls per rollup run, all levels together; the rest waits for the next run
+    "gmail_accounts": [],            # addresses signed in with `theseus archive gmail-login`
+    "gmail_backfill_days": 365,      # how far back the first sync of an account reaches
+    "gmail_max_per_run": 2000,       # messages fetched per account per run; a long backfill finishes over several runs
+    "gmail_skip_categories": ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"],
 }
 LEVELS = ("day", "week", "month", "year")
 
@@ -69,6 +76,8 @@ CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN INSERT I
 CREATE TRIGGER IF NOT EXISTS messages_au AFTER UPDATE OF text ON messages BEGIN
   INSERT INTO messages_fts (messages_fts, rowid, text) VALUES ('delete', old.id, old.text); INSERT INTO messages_fts (rowid, text) VALUES (new.id, new.text); END;
 CREATE TABLE IF NOT EXISTS accounts (source TEXT NOT NULL, account TEXT NOT NULL, label TEXT, last_sync TEXT, PRIMARY KEY (source, account));
+CREATE TABLE IF NOT EXISTS skipped (source TEXT NOT NULL, account TEXT NOT NULL, source_msg_id TEXT NOT NULL,
+  PRIMARY KEY (source, account, source_msg_id));
 CREATE TABLE IF NOT EXISTS cursors (source TEXT NOT NULL, account TEXT NOT NULL, conv TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (source, account, conv));
 CREATE TABLE IF NOT EXISTS rollups (id INTEGER PRIMARY KEY, level TEXT NOT NULL, period TEXT NOT NULL, conv_id INTEGER NOT NULL REFERENCES conversations(id),
   topic TEXT NOT NULL, summary TEXT NOT NULL, message_ids TEXT NOT NULL, built_at TEXT NOT NULL, UNIQUE (level, period, conv_id, topic));
@@ -216,6 +225,56 @@ def sync_imessage(con, overlap_days: int = 2) -> int:
         con.commit()
     con.execute("UPDATE accounts SET last_sync = ? WHERE source = ? AND account = ?", (now(), source, account))
     con.commit()
+    return changed
+
+
+def sync_gmail(con, cfg: dict, make=None) -> int:
+    """Every account in gmail_accounts. One conversation per Gmail thread. Newest first; a backfill continues next run."""
+    import gmail_source
+    make = make or gmail_source.Gmail
+    skip = set(cfg["gmail_skip_categories"])
+    changed = 0
+    for account in [a.lower() for a in cfg["gmail_accounts"]]:
+        g = make(account)
+        source = "gmail"
+        con.execute("INSERT OR IGNORE INTO accounts (source, account, label) VALUES (?, ?, ?)", (source, account, account))
+        done = get_cursor(con, source, account, "_backfill") == "done"
+        last = con.execute("SELECT last_sync FROM accounts WHERE source = ? AND account = ?", (source, account)).fetchone()["last_sync"]
+        start = (dt.datetime.fromisoformat(last.replace("Z", "+00:00")) - dt.timedelta(days=2)) if done and last else \
+            dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=int(cfg["gmail_backfill_days"]))
+        cats = " ".join(f"-category:{c.split('_', 1)[1].lower()}" for c in sorted(skip) if c.startswith("CATEGORY_"))
+        query = f"after:{int(start.timestamp())} -in:spam -in:trash -in:drafts {cats}".strip()
+        limit = int(cfg["gmail_max_per_run"])
+        fetched, hit_limit = 0, False
+        for mid in g.list_ids(query, 1_000_000):   # listing is cheap; only new messages count toward the limit
+            if fetched >= limit:
+                hit_limit = True
+                break
+            known = "SELECT 1 FROM {} WHERE source = ? AND account = ? AND source_msg_id = ?"
+            if any(con.execute(known.format(tb), (source, account, mid)).fetchone() for tb in ("messages", "skipped")):
+                continue
+            fetched += 1
+            m = gmail_source.parse(g.message(mid), account)
+            if not m or skip & set(m["labels"]):
+                con.execute("INSERT OR IGNORE INTO skipped VALUES (?, ?, ?)", (source, account, mid))   # never fetched again
+                continue
+            is_group = len(m["others"]) > 1
+            who = m["sender_name"] if not m["from_me"] else (m["others"][0] if m["others"] else account)
+            pid = None
+            if not is_group and m["others"]:
+                pid = person(con, who or m["others"][0])
+                link_handle(con, source, account, m["others"][0], pid)
+            cid = conversation(con, source, account, m["thread"], m["subject"], is_group, pid)
+            changed += upsert_message(con, {
+                "source": source, "account": account, "source_msg_id": m["id"], "conv_id": cid, "sent_at": m["sent_at"],
+                "from_me": m["from_me"], "sender_handle": m["sender"], "sender_name": m["sender_name"], "text": m["text"],
+                "attachments": m["attachments"], "edited": False, "unsent": False})
+            if fetched % 200 == 0:
+                con.commit()
+        if not hit_limit:
+            set_cursor(con, source, account, "_backfill", "done")
+            con.execute("UPDATE accounts SET last_sync = ? WHERE source = ? AND account = ?", (now(), source, account))
+        con.commit()
     return changed
 
 
@@ -401,9 +460,11 @@ def local_day(sent_at: str) -> str:
     return dt.datetime.fromisoformat(sent_at.replace("Z", "+00:00")).astimezone().date().isoformat()
 
 
-def rollup(con, since: str | None = None, max_days: int = 14, summarize=summarizer) -> int:
-    """Day summaries per conversation and topic from messages, then each level from the one below. Only rebuilds what changed."""
+def rollup(con, since: str | None = None, max_days: int = 14, summarize=summarizer, max_calls: int = 120) -> int:
+    """Day summaries per conversation and topic from messages, then each level from the one below. Only rebuilds what changed.
+    At most max_calls summaries per run; a quarter go to days, since each day can touch a week, a month and a year."""
     built = 0
+    day_calls = max(1, max_calls // 4)
     rows = con.execute("SELECT id, conv_id, sent_at, from_me, sender_name, text, attachments FROM messages "
                        + ("WHERE sent_at >= ? " if since else "") + "ORDER BY sent_at", (since,) if since else ()).fetchall()
     days = defaultdict(list)
@@ -420,6 +481,8 @@ def rollup(con, since: str | None = None, max_days: int = 14, summarize=summariz
     for day, conv, msgs, h in todo:
         if day not in keep:
             continue
+        if built >= day_calls:
+            break
         title = con.execute("SELECT title FROM conversations WHERE id = ?", (conv,)).fetchone()["title"]
         body = "\n".join(f"[{m['id']}] {m['sent_at'][11:16]} {'me' if m['from_me'] else (m['sender_name'] or 'them')}: {m['text']}"
                          + (f" [attachments: {m['attachments']}]" if m["attachments"] else "") for m in msgs)
@@ -440,6 +503,8 @@ def rollup(con, since: str | None = None, max_days: int = 14, summarize=summariz
             st = con.execute("SELECT source_hash FROM rollup_state WHERE level = ? AND period = ? AND conv_id = ?", (level, period, conv)).fetchone()
             if st and st["source_hash"] == h:
                 continue
+            if built >= max_calls:
+                break
             body = "\n".join(f"[{i}] {k['period']} · {k['topic']}: {k['summary']}" for i, k in enumerate(kids))
             title = con.execute("SELECT title FROM conversations WHERE id = ?", (conv,)).fetchone()["title"]
             topics = summarize(PROMPT.format(scope=f"conversation '{title}'", period=period, level=level, body=body))
@@ -655,7 +720,8 @@ def main(argv: list[str] | None = None):
     import argparse
     p = argparse.ArgumentParser(prog="theseus archive")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("sync"); s.add_argument("--source", choices=["imessage", "beeper"])
+    s = sub.add_parser("sync"); s.add_argument("--source", choices=["imessage", "beeper", "gmail"])
+    s = sub.add_parser("gmail-login"); s.add_argument("address")
     s = sub.add_parser("rollup"); s.add_argument("--since"); s.add_argument("--max", type=int)
     s = sub.add_parser("search"); s.add_argument("query", nargs="?"); s.add_argument("--person"); s.add_argument("--source")
     s.add_argument("--since"); s.add_argument("--until"); s.add_argument("--limit", type=int, default=30)
@@ -666,14 +732,15 @@ def main(argv: list[str] | None = None):
     con = connect()
     try:
         if a.cmd in ("sync", "daily"):
-            for src in ([a.source] if getattr(a, "source", None) else ["imessage", "beeper"]):
+            default = ["imessage", "beeper"] + (["gmail"] if cfg["gmail_accounts"] else [])
+            for src in ([a.source] if getattr(a, "source", None) else default):
                 try:
-                    n = sync_imessage(con) if src == "imessage" else sync_beeper(con, cfg)
+                    n = sync_imessage(con) if src == "imessage" else sync_beeper(con, cfg) if src == "beeper" else sync_gmail(con, cfg)
                     print(f"{src}: {n} new or changed messages")
                 except Exception as e:  # one source down shouldn't stop the others
                     print(f"{src}: couldn't sync ({e})", file=sys.stderr)
         if a.cmd in ("rollup", "daily"):
-            print(f"rollups built: {rollup(con, getattr(a, 'since', None), getattr(a, 'max', None) or cfg['rollup_days_per_run'])}")
+            print(f"rollups built: {rollup(con, getattr(a, 'since', None), getattr(a, 'max', None) or cfg['rollup_days_per_run'], max_calls=cfg['rollup_max_calls'])}")
         if a.cmd in ("backup", "daily"):
             try:
                 print(f"backup: {len(backup(con, cfg))} day files written")
@@ -692,6 +759,14 @@ def main(argv: list[str] | None = None):
         if a.cmd == "search":
             rows = search(con, a.query, a.person, a.source, a.since, a.until, a.limit)
             print("\n".join(fmt_row(r) for r in rows) or "Nothing matched.")
+        if a.cmd == "gmail-login":
+            import gmail_source
+            try:
+                print(gmail_source.login(a.address))
+            except gmail_source.GmailError as e:
+                raise ArchiveError(str(e))
+            if a.address.lower() not in [x.lower() for x in cfg["gmail_accounts"]]:
+                print(f'Add it to the archive: put "{a.address.lower()}" in gmail_accounts in {CONFIG}')
         if a.cmd == "merge":
             print(merge_people(con, a.from_name, a.into_name))
         if a.cmd == "status":

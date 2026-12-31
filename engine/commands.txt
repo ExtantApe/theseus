@@ -60,6 +60,7 @@ IN TERMINAL
   theseus test start|resume|results   the IPIP-NEO-120 personality test, in as many sittings as you like
   theseus archive search "words" [--person NAME] [--since DATE]   search every message you've kept
   theseus archive sync|rollup|status  pull new messages, build summaries, see what's there
+  theseus archive gmail-login <address>   sign a Gmail account in, once (read only)
   theseus sync                sync now
   theseus morning             run the morning briefing now
   theseus version             the installed version

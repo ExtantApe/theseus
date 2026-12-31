@@ -11,6 +11,7 @@
 #   ./install.sh --unschedule  remove the scheduled jobs (and the channel session)
 #   ./install.sh --me          make your profile (~/.me), and give every Claude Code session on this Mac the theseus MCP server and skill
 #   ./install.sh --archive     the message archive's daily sync and backup, and its quarterly restore test
+#                              (--me and --archive use the engine already installed and never replace it; run --update first)
 # Workspace location: set THESEUS_HOME to change it.
 set -e
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -284,6 +285,12 @@ print("Channel session running. Text yourself \"status\" to try it. Log: logs/ch
 PY
 }
 
+installed_engine() {   # --me and --archive never replace the engine, so local changes in it stay. They need a current one.
+  if [[ ! -f "$WS/engine/tools/me.py" || ! -f "$WS/engine/tools/archive.py" ]]; then
+    echo "The engine in $WS is older than this step. Run ./install.sh --update first, then this again."; exit 1
+  fi
+}
+
 archive_jobs() {   # daily sync, rollups and backup at 4:30am; a restore test on the 1st of Jan, Apr, Jul and Oct
   mkdir -p "$WS/archive" "$WS/logs" && chmod 700 "$WS/archive"
   /usr/bin/python3 - "$WS" <<'PY'
@@ -313,8 +320,10 @@ me_profile() {   # the ~/.me profile, the theseus MCP server (user scope) and th
   else
     echo "Claude Code isn't installed, so the MCP server wasn't added. Later: claude mcp add --scope user theseus -- /usr/bin/python3 $WS/engine/tools/mcp_server.py"
   fi
-  local skills="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/theseus"
-  mkdir -p "$skills" && cp "$WS/engine/skills/theseus/SKILL.md" "$skills/SKILL.md" && echo "Skill copied to $skills."
+  local dir
+  for dir in "$HOME/.claude" ${CLAUDE_CONFIG_DIR:+"$CLAUDE_CONFIG_DIR"}; do   # the default sign-in, and the one in use if it's another
+    mkdir -p "$dir/skills/theseus" && cp "$WS/engine/skills/theseus/SKILL.md" "$dir/skills/theseus/SKILL.md" && echo "Skill copied to $dir/skills/theseus."
+  done
 }
 
 case "$MODE" in
@@ -331,7 +340,7 @@ case "$MODE" in
   --channel)  channel ;;
   --remote)   remote ;;
   --grant)    grant ;;
-  --me)       copy_engine; link_command; me_profile ;;
-  --archive)  copy_engine; link_command; archive_jobs ;;
+  --me)       installed_engine; me_profile ;;
+  --archive)  installed_engine; archive_jobs ;;
   *) echo "Unknown option $MODE"; exit 2 ;;
 esac
