@@ -107,7 +107,7 @@ func requestAccess(_ type: EKEntityType) -> Bool {
 func ensure(_ type: EKEntityType) {
     if !requestAccess(type) {
         let what = type == .event ? "Calendars" : "Reminders"
-        fail("no access to \(what). In Theseus.app, open Setup and allow it; or System Settings → Privacy & Security → \(what) → turn on the app running this (Theseus or Terminal). Then rerun.", code: 2)
+        fail("no access to \(what). Run theseus doctor to check Theseus.app; or System Settings → Privacy & Security → \(what) → turn on the app running this (Theseus or Terminal). Then rerun.", code: 2)
     }
 }
 

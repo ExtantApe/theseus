@@ -63,6 +63,10 @@ IN TERMINAL
   theseus archive gmail-login <address>   sign a Gmail account in, once (read only)
   theseus sync                sync now
   theseus morning             run the morning briefing now
+  theseus doctor              what Theseus.app is doing, and any permission it's missing (instant)
+  theseus helper start|quit   open or close Theseus.app, which has no window
+  theseus helper pause|resume stop and restart its checks, briefings and Remote Control
+  theseus helper take-over|hand-back   move the schedule into the app, or back to Terminal
   theseus version             the installed version
   theseus help                this list
 

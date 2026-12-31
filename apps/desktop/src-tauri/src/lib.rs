@@ -1,9 +1,13 @@
-//! Theseus for Mac: hosts the Theseus engine so everything it starts runs under ONE app's macOS permissions.
+//! Theseus for Mac: a faceless helper that hosts the Theseus engine so everything it starts runs under ONE app's macOS permissions.
 //!
-//! The app is the "responsible process" for what it launches: Claude Code's Remote Control server, the cheap change checks, and the
-//! morning/nightly/sync runs. You grant Full Disk Access, Calendars, Reminders and Notes to Theseus.app once, and all of them inherit
-//! it, which is what Terminal did for command-line runs. The engine (rules, tools, workflows) is unchanged and lives in the workspace
-//! (~/Theseus or $THESEUS_HOME). The app only reads and writes config.json to take over hosting.
+//! There is no window, Dock icon or menu bar item. The app is the "responsible process" for what it launches: Claude Code's Remote
+//! Control server, the cheap change checks, and the morning/nightly/sync runs. You grant Full Disk Access, Calendars, Reminders and
+//! Notes to Theseus.app once, and all of them inherit it. The engine (rules, tools, workflows) lives in the workspace (~/Theseus or
+//! $THESEUS_HOME).
+//!
+//! You talk to it with the `theseus` command: `theseus doctor` reads the status it writes, and `theseus helper ...` leaves it a
+//! file in ~/Library/Application Support/Theseus/helper. That folder is outside the workspace on purpose, so an unattended Claude
+//! run can't write to it.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -15,33 +19,40 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::image::Image;
-use tauri::menu::{AboutMetadata, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, RunEvent};
 
 mod id_move;
 
 const PY: &str = "/usr/bin/python3";
 const DEFAULT_JOB_MINUTES: u64 = 45;
 
+/// What the app is doing, for `theseus doctor` (engine/tools/helper.py reads these names).
 #[derive(Clone, Serialize, Default)]
 struct Status {
+    updated: u64, // seconds since 1970, so a status left by a dead app is recognized
+    pid: u32,
+    version: String,
     workspace: String,
-    claude: String,
-    hosting: bool,          // config says the app hosts Remote Control and the schedule
+    engine_version: String, // what's installed in the workspace; empty if it's too old to say
+    hosting: bool,
     paused: bool,
-    remote: String,         // human-readable state of the Remote Control server
-    remote_state: String,   // off | starting | running | waiting | error
-    last_check: String,     // last change-check result
+    remote: String,       // human-readable state of the Remote Control server
+    remote_state: String, // off | starting | running | waiting | error
+    last_check: String,   // last change-check result
     job_running: Option<String>,
     last_job: String,
-    last_job_output: String,
-    last_answer: String,    // the latest answer to something asked in the window; later syncs don't replace it
-    auto_host: bool,        // moves everything into the app by itself once it can
-    can_host: bool,         // has the permissions it needs to
-    app_version: String,
-    engine_version: String, // what's installed in the workspace; empty if it's too old to say
+    last_request: String, // the answer to the latest `theseus helper take-over` or `hand-back`
+    permissions: Permissions,
+}
+
+/// What this app, not Terminal, is allowed to do. Each is ok | ask | denied | unknown.
+#[derive(Clone, Serialize, Default)]
+struct Permissions {
+    developer_tools: String,
+    full_disk_access: String,
+    calendars: String,
+    reminders: String,
+    claude: String,
 }
 
 struct Remote {
@@ -52,12 +63,18 @@ struct Remote {
 
 struct Shared {
     ws: PathBuf,
+    control: PathBuf,
     claude: Option<PathBuf>,
-    paused: AtomicBool,
     quitting: AtomicBool,
     remote: Mutex<Option<Remote>>,
     status: Mutex<Status>,
-    master: Mutex<()>, // one save of the list at a time
+}
+
+impl Shared {
+    /// Set by `theseus helper pause`. A file, so it lasts until `resume`, restarts included.
+    fn paused(&self) -> bool {
+        self.control.join("paused").exists()
+    }
 }
 
 type S = Arc<Shared>;
@@ -260,16 +277,16 @@ fn remote_loop(s: S) {
         let cfg = config(&s.ws);
         let wanted = cfg["remote_control"]["host"].as_str() == Some("app")
             && cfg["remote_control"]["enabled"].as_bool() != Some(false)
-            && !s.paused.load(Ordering::SeqCst);
+            && !s.paused();
         if !wanted {
             stop_remote(&s);
-            let why = if s.paused.load(Ordering::SeqCst) { "paused" } else { "not hosted by the app (see Settings → Take over)" };
-            set(&s, |st| st.remote = why.into());
+            let why = if s.paused() { "paused" } else { "not hosted by the app (theseus helper take-over)" };
+            set(&s, |st| { st.remote = why.into(); st.remote_state = "off".into(); });
             thread::sleep(Duration::from_secs(10));
             continue;
         }
         let Some(claude) = s.claude.clone() else {
-            set(&s, |st| st.remote = "Claude Code not found (install it, then reopen Theseus)".into());
+            set(&s, |st| st.remote = "Claude Code not found (install it, then run: theseus helper quit && theseus helper start)".into());
             thread::sleep(Duration::from_secs(30));
             continue;
         };
@@ -344,18 +361,13 @@ fn remote_loop(s: S) {
     }
 }
 
-// ---------- jobs (sync, morning, nightly, status) ----------
+// ---------- jobs (sync, morning, nightly) ----------
 
 /// Nobody is watching these runs, and they read text anyone could have written, so they get no way to reach the web or change settings. Keep in step with run-job.sh.
 const UNATTENDED_DENY: &str = "WebSearch,Edit(config.json)";
 
 /// The same words launchd's jobs use (engine/scheduled/prompts.json), so a run doesn't depend on which host started it.
 fn prompt_for(ws: &Path, kind: &str, reason: &str) -> String {
-    if kind == "ask" {
-        return format!(
-            "The user asked this in the Theseus app: \"{reason}\". Answer briefly and follow engine/RULES.md. If it's something to do or remember, add it to the list. Never send anything. This run can't ask follow-up questions, so make the sensible choice and say what you did."
-        );
-    }
     let prompts: Value = fs::read_to_string(ws.join("engine/scheduled/prompts.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
     let base = prompts[kind].as_str().map(str::to_string).unwrap_or_else(|| format!("Run exactly as defined in engine/workflows/{kind}.md."));
     let extra = if reason.is_empty() { String::new() } else { format!(" Reason for this run: {reason}.") };
@@ -434,9 +446,7 @@ fn run_job(s: &S, kind: &str, reason: &str) -> Result<(), String> {
     let reason = reason.to_string();
     thread::spawn(move || {
         let _job_lock = job_lock; // released however this run ends
-        if kind != "ask" {
-            let _ = Command::new("/bin/bash").arg("engine/scheduled/before-run.sh").current_dir(&s2.ws).env("THESEUS_HOME", &s2.ws).env("PATH", path_env()).output();
-        }
+        let _ = Command::new("/bin/bash").arg("engine/scheduled/before-run.sh").current_dir(&s2.ws).env("THESEUS_HOME", &s2.ws).env("PATH", path_env()).output();
         let limit = config(&s2.ws)["job_time_limit_minutes"].as_u64().unwrap_or(DEFAULT_JOB_MINUTES).max(1);
         let spawned = Command::new(&claude)
             .args(["-p", &prompt_for(&s2.ws, &kind, &reason), "--disallowedTools", UNATTENDED_DENY, "--output-format", "text"])
@@ -483,15 +493,10 @@ fn run_job(s: &S, kind: &str, reason: &str) -> Result<(), String> {
             let _ = Command::new(PY).args(["engine/tools/changes.py", "--ack"]).current_dir(&s2.ws).env("THESEUS_HOME", &s2.ws).output();
         }
         let _ = Command::new("/bin/bash").arg("engine/scheduled/after-run.sh").current_dir(&s2.ws).env("THESEUS_HOME", &s2.ws).output();
-        let text = fs::read_to_string(&out_path).unwrap_or_default();
         let (_, m) = local_now();
         set(&s2, |st| {
             st.job_running = None;
             st.last_job = format!("{kind} at {}:{:02} ({})", m / 60, m % 60, outcome.1);
-            st.last_job_output = text.chars().rev().take(4000).collect::<String>().chars().rev().collect();
-            if kind == "ask" {
-                st.last_answer = st.last_job_output.clone();
-            }
         });
     });
     Ok(())
@@ -523,7 +528,6 @@ fn schedule_loop(s: S) {
         let auto = cfg["auto_host"].as_bool() != Some(false);
         let hosted = hosting(&cfg);
         let able = hosted || can_host(&s);
-        set(&s, |st| { st.auto_host = auto; st.can_host = able; });
         if !hosted && auto && able {
             match take_over_now(&s) {
                 Ok(_) => log(&s.ws, "app.log", "moved everything into the app by itself"),
@@ -532,7 +536,7 @@ fn schedule_loop(s: S) {
             continue;
         }
         let cfg = config(&s.ws);
-        if cfg["scheduler_host"].as_str() != Some("app") || s.paused.load(Ordering::SeqCst) || !has_dev_tools() {
+        if cfg["scheduler_host"].as_str() != Some("app") || s.paused() || !has_dev_tools() {
             continue;
         }
 
@@ -565,266 +569,99 @@ fn schedule_loop(s: S) {
     }
 }
 
-// ---------- commands for the window ----------
+// ---------- permissions and the status file ----------
 
-#[tauri::command]
-fn get_status(s: State<'_, S>) -> Status {
-    let mut st = s.status.lock().unwrap().clone();
-    st.paused = s.paused.load(Ordering::SeqCst);
-    st.hosting = hosting(&config(&s.ws));
-    st.app_version = env!("CARGO_PKG_VERSION").to_string();
-    st.engine_version = engine_version(&s.ws);
-    st
-}
-
-#[tauri::command]
-fn read_today(s: State<'_, S>) -> String {
-    fs::read_to_string(s.ws.join("data/today.md")).unwrap_or_default()
-}
-
-#[tauri::command]
-fn run_now(kind: String, text: Option<String>, s: State<'_, S>) -> Result<(), String> {
-    run_job(&s, &kind, text.as_deref().unwrap_or("started from Theseus.app"))
-}
-
-// ---------- the master list ----------
-
-fn master_path(ws: &Path) -> PathBuf {
-    ws.join("data/master.md")
-}
-
-#[tauri::command(async)]
-fn read_master(s: State<'_, S>) -> String {
-    fs::read_to_string(master_path(&s.ws)).unwrap_or_default()
-}
-
-/// Auto-save. `base` is the text this edit started from: if the file changed since (a sync ran), nothing is written and the window
-/// replays the edit on the new text. The write is atomic, and an hourly copy goes in data/archive. What the person did goes to the next
-/// sync only once it's saved, so the log can't claim something the list doesn't show: it completes things elsewhere and treats moves as
-/// their own ranking (RULES §3).
-#[tauri::command(async)]
-fn write_master(text: String, base: String, events: Vec<Value>, s: State<'_, S>) -> Result<(), String> {
-    use std::io::Write;
-    let _one_at_a_time = s.master.lock().unwrap();
-    let path = master_path(&s.ws);
-    let disk = fs::read_to_string(&path).unwrap_or_default();
-    if disk != base {
-        return Err("conflict".into());
-    }
-    if disk == text {
-        return Ok(());
-    }
-    let (d, m) = local_now();
-    let archive = s.ws.join("data/archive");
-    let _ = fs::create_dir_all(&archive);
-    let backup = archive.join(format!("master-app-{d}-{:02}.md", m / 60));
-    if !backup.exists() {
-        let _ = fs::write(&backup, &disk);
-    }
-    let tmp = s.ws.join("data/.master.md.tmp");
-    fs::write(&tmp, &text).map_err(|e| e.to_string())?;
-    // Last look, right before the swap. Claude Code's own edits are refused if the file changed since it read it, which covers the other direction.
-    if fs::read_to_string(&path).unwrap_or_default() != disk {
-        let _ = fs::remove_file(&tmp);
-        return Err("conflict".into());
-    }
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
-    if !events.is_empty() {
-        let mut f = OpenOptions::new().create(true).append(true).open(s.ws.join("data/app-edits.jsonl")).map_err(|e| e.to_string())?;
-        for mut e in events {
-            e["time"] = Value::from(format!("{d} {:02}:{:02}", m / 60, m % 60));
-            writeln!(f, "{e}").map_err(|e| e.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-/// Typing lost to a sync that landed at the same moment: kept in a file, so nothing is lost and nothing overwrites what the sync did.
-#[tauri::command(async)]
-fn save_conflict(text: String, s: State<'_, S>) -> Result<String, String> {
-    let (d, m) = local_now();
-    let archive = s.ws.join("data/archive");
-    fs::create_dir_all(&archive).map_err(|e| e.to_string())?;
-    let name = format!("master-conflict-{d}-{:02}{:02}.md", m / 60, m % 60);
-    fs::write(archive.join(&name), text).map_err(|e| e.to_string())?;
-    Ok(format!("data/archive/{name}"))
-}
-
-/// Update the phone's copy of the list. If the person edited that note, the tool refuses and the next run folds their edits in.
-#[tauri::command(async)]
-fn publish_master(s: State<'_, S>) -> Result<String, String> {
-    let o = Command::new(PY).args(["engine/tools/notes.py", "master-publish"]).current_dir(&s.ws).env("PATH", path_env()).env("THESEUS_HOME", &s.ws).output().map_err(|e| e.to_string())?;
-    if o.status.success() {
-        return Ok(String::new());
-    }
-    if o.status.code() == Some(4) {
-        return Ok("You edited the list note in Notes. The next sync folds that in, then updates the note.".into());
-    }
-    Err(String::from_utf8_lossy(&o.stderr).trim().chars().take(200).collect())
-}
-
-#[derive(Serialize)]
-struct Run {
-    file: String,
-    kind: String,
-    when: String,
-    bytes: u64,
-}
-
-/// Recent runs from the logs, whichever host ran them.
-#[tauri::command(async)]
-fn recent_runs(s: State<'_, S>) -> Vec<Run> {
-    let mut out = vec![];
-    if let Ok(dir) = fs::read_dir(s.ws.join("logs")) {
-        for e in dir.flatten() {
-            let f = e.file_name().to_string_lossy().to_string();
-            let Some(stem) = f.strip_suffix(".out") else { continue };
-            let stem = stem.strip_prefix("app-").unwrap_or(stem);
-            let Some((kind, when)) = stem.split_once('-') else { continue };
-            let bytes = e.metadata().map(|m| m.len()).unwrap_or(0);
-            if bytes > 0 {
-                out.push(Run { file: f.clone(), kind: kind.to_string(), when: when.replace('_', " "), bytes });
-            }
-        }
-    }
-    out.sort_by(|a, b| b.when.cmp(&a.when));
-    out.truncate(25);
-    out
-}
-
-#[tauri::command(async)]
-fn read_run(file: String, s: State<'_, S>) -> Result<String, String> {
-    if file.contains('/') || !file.ends_with(".out") {
-        return Err("Not a run log.".into());
-    }
-    fs::read_to_string(s.ws.join("logs").join(file)).map_err(|e| e.to_string())
-}
-
-/// When the next briefings are due, from the engine's schedule.
-#[tauri::command(async)]
-fn schedule(s: State<'_, S>) -> Value {
-    Command::new(PY).arg("engine/tools/schedule.py").current_dir(&s.ws).output().ok()
-        .and_then(|o| serde_json::from_slice(&o.stdout).ok()).unwrap_or(Value::Null)
-}
-
-/// Thread notes, read-only: taking them stays on the command line, when the user asks.
-#[tauri::command(async)]
-fn thread_notes(s: State<'_, S>) -> Vec<Value> {
-    let mut out: Vec<Value> = fs::read_dir(s.ws.join("data/thread-notes")).into_iter().flatten().flatten().filter_map(|e| {
-        let path = e.path();
-        if path.extension()? != "json" || !path.with_extension("md").exists() {
-            return None;
-        }
-        let led: Value = serde_json::from_str(&fs::read_to_string(&path).ok()?).ok()?;
-        Some(serde_json::json!({
-            "id": path.file_stem()?.to_str()?,
-            "label": led["label"],
-            "last_updated": led["last_updated"],
-            "last_checked": led["last_checked"],
-            "seen": led["seen"].as_array().map_or(0, |a| a.len()),
-        }))
-    }).collect();
-    out.sort_by(|a, b| b["last_checked"].as_str().cmp(&a["last_checked"].as_str()));
-    out
-}
-
-#[tauri::command(async)]
-fn read_thread_note(id: String, s: State<'_, S>) -> Result<String, String> {
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("Not a thread note.".into());
-    }
-    fs::read_to_string(s.ws.join("data/thread-notes").join(format!("{id}.md"))).map_err(|e| e.to_string())
-}
-
-#[tauri::command(async)]
-fn read_commands(s: State<'_, S>) -> String {
-    fs::read_to_string(s.ws.join("engine/commands.txt")).unwrap_or_default()
-}
-
-#[tauri::command]
-fn set_paused(paused: bool, s: State<'_, S>) {
-    s.paused.store(paused, Ordering::SeqCst);
-}
-
-#[derive(Serialize)]
-struct Permission {
-    id: String,
-    name: String,
-    why: String,
-    state: String, // ok | ask | denied | unknown
-    detail: String,
-}
-
-fn perm(id: &str, name: &str, why: &str, state: &str, detail: &str) -> Permission {
-    Permission { id: id.into(), name: name.into(), why: why.into(), state: state.into(), detail: detail.into() }
-}
-
-/// Where each permission stands. Nothing here shows a macOS dialog.
-#[tauri::command(async)]
-fn permissions(s: State<'_, S>) -> Vec<Permission> {
-    let mut out = vec![];
-    let dev = has_dev_tools();
-    if !dev {
-        out.push(perm("tools", "Apple's command line tools", "Theseus's tools need them. In Terminal, run: xcode-select --install", "denied", ""));
-    }
-    let fda = fs::File::open(home().join("Library/Messages/chat.db")).is_ok();
-    out.push(perm("files", "Full Disk Access", "To read your texts and Mail. You add Theseus to this list yourself; macOS never asks.", if fda { "ok" } else { "denied" }, ""));
+/// Where each permission stands. Nothing here shows a macOS dialog. Notes (Automation) and Contacts have no way to ask quietly.
+fn permissions(s: &S) -> Permissions {
+    let ok_or_denied = |ok: bool| if ok { "ok" } else { "denied" }.to_string();
     let ek = Command::new(s.ws.join("bin/ek")).arg("status").current_dir(&s.ws).output().ok()
         .and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok());
-    for (id, name, why) in [
-        ("calendars", "Calendars", "To build your agenda and add events you ask for."),
-        ("reminders", "Reminders", "To keep your reminders in sync with your list."),
-    ] {
-        match ek.as_ref().and_then(|v| v[id].as_str()) {
-            Some(st) => out.push(perm(id, name, why, st, "")),
-            None => out.push(perm(id, name, why, "unknown", "Update the engine first: run ./install.sh --update from your copy of Theseus.")),
-        }
-    }
-    out.push(perm("notes", "Notes", "To read your inbox folder and keep your Today and Master List notes current.", "unknown", ""));
-    out.push(perm(
-        "claude",
-        "Claude Code",
-        "Theseus runs on your own Claude Code account.",
-        if s.claude.is_some() { "ok" } else { "denied" },
-        &match (s.claude.as_ref(), claude_login(&s.ws).first()) {
-            (None, _) => "Not found. Install Claude Code, then reopen this app.".into(),
-            (Some(p), None) => p.display().to_string(),
-            (Some(p), Some((_, dir))) => format!("{} · login: {}", p.display(), dir.display()),
-        },
-    ));
-    out
-}
-
-/// Make macOS show the dialog. It waits for your answer, up to two minutes, so it never runs on the window's thread.
-#[tauri::command(async)]
-fn request_permission(id: String, s: State<'_, S>) -> Result<String, String> {
-    let (cmd, args): (PathBuf, Vec<&str>) = match id.as_str() {
-        "calendars" | "reminders" => (s.ws.join("bin/ek"), vec!["access"]),
-        "notes" => (PathBuf::from(PY), vec!["engine/tools/notes.py", "inbox"]),
-        _ => return Err("macOS doesn't offer a dialog for this one.".into()),
-    };
-    let o = Command::new(cmd).args(args).current_dir(&s.ws).env("PATH", path_env()).output().map_err(|e| e.to_string())?;
-    if o.status.success() {
-        Ok(String::from_utf8_lossy(&o.stdout).chars().take(200).collect())
-    } else {
-        Err(String::from_utf8_lossy(&o.stderr).trim().chars().take(300).collect())
+    let from_ek = |id: &str| ek.as_ref().and_then(|v| v[id].as_str()).unwrap_or("unknown").to_string();
+    Permissions {
+        developer_tools: ok_or_denied(has_dev_tools()),
+        full_disk_access: ok_or_denied(fs::File::open(home().join("Library/Messages/chat.db")).is_ok()),
+        calendars: from_ek("calendars"),
+        reminders: from_ek("reminders"),
+        claude: ok_or_denied(s.claude.is_some()),
     }
 }
 
-#[tauri::command]
-fn open_privacy(pane: String) {
-    let anchor = match pane.as_str() {
-        "files" => "Privacy_AllFiles",
-        "calendars" => "Privacy_Calendars",
-        "reminders" => "Privacy_Reminders",
-        "automation" => "Privacy_Automation",
-        "logins" => {
-            let _ = Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.LoginItems-Settings.extension").spawn();
+/// With no window to click Allow in, the app asks once when it starts, for what macOS has a dialog for and hasn't asked yet.
+fn ask_for_new_permissions(s: &S) {
+    let cfg = config(&s.ws);
+    if !hosting(&cfg) && cfg["auto_host"].as_bool() == Some(false) {
+        return; // handed back to Terminal: don't raise dialogs for an app that isn't in use
+    }
+    let p = permissions(s);
+    if p.calendars == "ask" || p.reminders == "ask" {
+        let _ = Command::new(s.ws.join("bin/ek")).arg("access").current_dir(&s.ws).env("PATH", path_env()).output();
+    }
+}
+
+fn control_dir() -> PathBuf {
+    home().join("Library/Application Support/Theseus/helper")
+}
+
+fn epoch_seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn write_status(s: &S, permissions: &Permissions) {
+    let mut st = s.status.lock().unwrap().clone();
+    st.updated = epoch_seconds();
+    st.pid = std::process::id();
+    st.version = env!("CARGO_PKG_VERSION").to_string();
+    st.workspace = s.ws.display().to_string();
+    st.engine_version = engine_version(&s.ws);
+    st.hosting = hosting(&config(&s.ws));
+    st.paused = s.paused();
+    st.permissions = permissions.clone();
+    if let Ok(text) = serde_json::to_string_pretty(&st) {
+        let _ = write_atomic(&s.control.join("status.json"), &(text + "\n"));
+    }
+}
+
+/// A request left by `theseus helper`, taken once.
+fn take_request(control: &Path) -> Option<String> {
+    let path = control.join("request");
+    let text = fs::read_to_string(&path).ok()?;
+    fs::remove_file(&path).ok()?;
+    Some(text.trim().to_string())
+}
+
+/// Watches for what `theseus helper` asks, and keeps the status file fresh. A Quit is the marker appearing.
+fn control_loop(app: AppHandle, s: S) {
+    let mut seen = Permissions::default();
+    let mut looked: Option<Instant> = None;
+    loop {
+        if s.quitting.load(Ordering::SeqCst) {
             return;
         }
-        _ => "Privacy",
-    };
-    let _ = Command::new("/usr/bin/open").arg(format!("x-apple.systempreferences:com.apple.preference.security?{anchor}")).spawn();
+        if quit_flag().exists() {
+            quit_theseus(&app, &s);
+            return;
+        }
+        if let Some(request) = take_request(&s.control) {
+            let result = match request.as_str() {
+                "take-over" => take_over_now(&s),
+                "hand-back" => hand_back_now(&s),
+                other => Err(format!("unknown request: {other}")),
+            };
+            let line = match result {
+                Ok(done) => done,
+                Err(e) => format!("That didn't work: {e}"),
+            };
+            log(&s.ws, "app.log", &line);
+            set(&s, |st| st.last_request = line);
+            looked = None;
+        }
+        if looked.map_or(true, |t| t.elapsed() >= Duration::from_secs(30)) {
+            seen = permissions(&s);
+            looked = Some(Instant::now());
+        }
+        write_status(&s, &seen);
+        thread::sleep(Duration::from_secs(2));
+    }
 }
 
 // The jobs the app replaces. The iMessage channel isn't one of them: it keeps running under launchd.
@@ -833,7 +670,8 @@ const WATCHDOG: &str = "com.theseus.watchdog";
 
 fn quit_flag() -> PathBuf {
     // /tmp empties on restart, so quitting Theseus lasts until the next restart or until you open it again.
-    PathBuf::from(format!("/tmp/theseus-quit-{}", uid()))
+    // THESEUS_QUIT_MARKER is for trying a build beside an installed Theseus without stopping that one. cli's helper.py reads it too.
+    std::env::var_os("THESEUS_QUIT_MARKER").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(format!("/tmp/theseus-quit-{}", uid())))
 }
 
 fn app_bundle() -> Option<PathBuf> {
@@ -845,8 +683,8 @@ fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// Hosting means briefings stop if the app does, so a small launch agent opens it at login and reopens it if it crashes. Quitting from the
-/// menu is respected. Development builds have no bundle, so they don't get one.
+/// Hosting means briefings stop if the app does, so a small launch agent opens it at login and reopens it if it crashes.
+/// `theseus helper quit` is respected. Development builds have no bundle, so they don't get one.
 fn install_watchdog(ws: &Path) {
     let Some(app) = app_bundle() else { return };
     let path = home().join("Library/LaunchAgents").join(format!("{WATCHDOG}.plist"));
@@ -915,11 +753,6 @@ fn set_hosts(ws: &Path, remote: &str, scheduler: &str, auto: bool) -> Result<(),
 
 /// Move hosting from Terminal/launchd to the app. The config changes first: from then on the old jobs do nothing even if they run, so a
 /// failure further down can't leave you with nothing running or with both running.
-#[tauri::command(async)]
-fn take_over(s: State<'_, S>) -> Result<String, String> {
-    take_over_now(&s)
-}
-
 fn take_over_now(s: &S) -> Result<String, String> {
     let ws = &s.ws;
     set_hosts(ws, "app", "app", true)?;
@@ -948,11 +781,10 @@ fn take_over_now(s: &S) -> Result<String, String> {
 }
 
 /// Give hosting back: the background jobs and the Terminal window return right away, so nothing is left unattended.
-#[tauri::command(async)]
-fn hand_back(s: State<'_, S>) -> Result<String, String> {
+fn hand_back_now(s: &S) -> Result<String, String> {
     let ws = &s.ws;
     set_hosts(ws, "terminal", "launchd", false)?;
-    stop_remote(&s);
+    stop_remote(s);
     remove_watchdog();
     let uid = uid();
     let la = home().join("Library/LaunchAgents");
@@ -968,109 +800,12 @@ fn hand_back(s: State<'_, S>) -> Result<String, String> {
             back.push(job);
         }
     }
-    set(&s, |st| { st.remote = "Running from Terminal.".into(); st.remote_state = "off".into(); });
+    set(s, |st| { st.remote = "Running from Terminal.".into(); st.remote_state = "off".into(); });
     log(ws, "app.log", &format!("handed hosting back; launch agents restored: {back:?}"));
     Ok("Handed back. The background jobs and the Terminal window are running again.".into())
 }
 
 // ---------- app ----------
-
-/// Anything still waiting in the window (a check-off in its countdown, an unsaved edit) gets done now.
-fn settle_window(app: &AppHandle) {
-    let _ = app.emit("commit-now", ());
-}
-
-// ---------- menu bar (D211) ----------
-
-/// One entry in the app's menu bar. Kept as data so a test can check the menu without starting the app.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum MenuEntry {
-    About,
-    Item { id: &'static str, title: &'static str, accelerator: Option<&'static str> },
-    Separator,
-    Services,
-    Hide,
-    HideOthers,
-    ShowAll,
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-    Minimize,
-    Zoom,
-    CloseWindow,
-}
-
-/// The standard Mac menu bar (owner, D211, 2026-11-15): every Mac app has an app menu with Quit, plus Edit and Window.
-/// Quit and Settings use Theseus's own handlers, so Quit stops Remote Control and tells the watchdog it was on purpose.
-fn menu_bar_spec() -> Vec<(&'static str, Vec<MenuEntry>)> {
-    use MenuEntry::*;
-    vec![
-        (
-            "Theseus",
-            vec![
-                About,
-                Separator,
-                Item { id: "app_settings", title: "Settings…", accelerator: Some("CmdOrCtrl+,") },
-                Separator,
-                Services,
-                Separator,
-                Hide,
-                HideOthers,
-                ShowAll,
-                Separator,
-                Item { id: "app_quit", title: "Quit Theseus", accelerator: Some("CmdOrCtrl+Q") },
-            ],
-        ),
-        ("Edit", vec![Undo, Redo, Separator, Cut, Copy, Paste, SelectAll]),
-        ("Window", vec![Minimize, Zoom, Separator, CloseWindow]),
-    ]
-}
-
-fn build_menu_bar(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
-    let menu = Menu::new(app)?;
-    for (title, entries) in menu_bar_spec() {
-        let mut items: Vec<Box<dyn IsMenuItem<tauri::Wry>>> = Vec::new();
-        for e in entries {
-            items.push(match e {
-                MenuEntry::About => Box::new(PredefinedMenuItem::about(
-                    app,
-                    Some("About Theseus"),
-                    Some(AboutMetadata { version: Some(app.package_info().version.to_string()), ..Default::default() }),
-                )?),
-                MenuEntry::Item { id, title, accelerator } => Box::new(MenuItem::with_id(app, id, title, true, accelerator)?),
-                MenuEntry::Separator => Box::new(PredefinedMenuItem::separator(app)?),
-                MenuEntry::Services => Box::new(PredefinedMenuItem::services(app, None)?),
-                MenuEntry::Hide => Box::new(PredefinedMenuItem::hide(app, Some("Hide Theseus"))?),
-                MenuEntry::HideOthers => Box::new(PredefinedMenuItem::hide_others(app, None)?),
-                MenuEntry::ShowAll => Box::new(PredefinedMenuItem::show_all(app, None)?),
-                MenuEntry::Undo => Box::new(PredefinedMenuItem::undo(app, None)?),
-                MenuEntry::Redo => Box::new(PredefinedMenuItem::redo(app, None)?),
-                MenuEntry::Cut => Box::new(PredefinedMenuItem::cut(app, None)?),
-                MenuEntry::Copy => Box::new(PredefinedMenuItem::copy(app, None)?),
-                MenuEntry::Paste => Box::new(PredefinedMenuItem::paste(app, None)?),
-                MenuEntry::SelectAll => Box::new(PredefinedMenuItem::select_all(app, None)?),
-                MenuEntry::Minimize => Box::new(PredefinedMenuItem::minimize(app, None)?),
-                MenuEntry::Zoom => Box::new(PredefinedMenuItem::maximize(app, Some("Zoom"))?),
-                MenuEntry::CloseWindow => Box::new(PredefinedMenuItem::close_window(app, None)?),
-            });
-        }
-        let refs: Vec<&dyn IsMenuItem<tauri::Wry>> = items.iter().map(|b| b.as_ref()).collect();
-        menu.append(&Submenu::with_items(app, title, true, &refs)?)?;
-    }
-    Ok(menu)
-}
-
-/// Theseus is a regular Mac app with a Dock icon, a menu bar and its menu bar icon (owner, 2026-11-15: "adding it so
-/// theseus shows as an app in the mac app bar at the bottom and allowing it to be quit from the context menu like LJ").
-fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
-}
 
 /// Set once a Quit has begun, so the exit it ends with isn't taken for a new Quit.
 static QUIT_STARTED: AtomicBool = AtomicBool::new(false);
@@ -1090,9 +825,8 @@ fn clear_quit_marker(marker: &Path) {
     let _ = fs::remove_file(marker);
 }
 
-/// Every way out goes through here: the Dock's Quit, Cmd-Q, Theseus > Quit and the menu bar icon's Quit. It finishes
-/// what the window holds, stops Remote Control and everything it started, leaves the marker, and exits. The work runs
-/// off the main thread so the window can save while it waits.
+/// Every way out goes through here: `theseus helper quit`, logging out and shutting down. It stops Remote Control and
+/// everything it started, leaves the marker, and exits.
 fn quit_theseus(app: &AppHandle, s: &S) {
     if !begin_quit(&quit_flag()) {
         return;
@@ -1104,8 +838,6 @@ fn quit_theseus(app: &AppHandle, s: &S) {
     });
     let (app, s) = (app.clone(), s.clone());
     thread::spawn(move || {
-        settle_window(&app);
-        thread::sleep(Duration::from_millis(600));
         s.quitting.store(true, Ordering::SeqCst);
         stop_remote(&s);
         app.exit(0);
@@ -1116,176 +848,62 @@ fn quit_theseus(app: &AppHandle, s: &S) {
 pub fn run() {
     let shared: S = Arc::new(Shared {
         ws: workspace(),
+        control: control_dir(),
         claude: find_claude(),
-        paused: AtomicBool::new(false),
         quitting: AtomicBool::new(false),
         remote: Mutex::new(None),
         status: Mutex::new(Status::default()),
-        master: Mutex::new(()),
     });
     let _ = fs::create_dir_all(shared.ws.join("logs"));
-    // Before the window exists, so the web view finds its saved settings under the new identifier.
+    let _ = fs::create_dir_all(&shared.control);
     let moved = id_move::migrate(&home(), id_move::OLD_ID, id_move::NEW_ID).summary();
     if !moved.is_empty() {
         log(&shared.ws, "app.log", &moved);
     }
-    set(&shared, |st| {
-        st.workspace = shared.ws.display().to_string();
-        st.claude = shared.claude.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "not found".into());
-    });
 
     let on_exit = shared.clone();
-    tauri::Builder::default()
-        .manage(shared.clone())
-        .invoke_handler(tauri::generate_handler![
-            get_status, read_today, read_master, write_master, save_conflict, publish_master, run_now, set_paused, recent_runs, read_run, schedule, thread_notes, read_thread_note, read_commands, permissions, request_permission, open_privacy, take_over, hand_back
-        ])
-        .menu(build_menu_bar)
-        .on_menu_event(|app, event| match event.id.as_ref() {
-            "app_quit" => {
-                let s = app.state::<S>().inner().clone();
-                quit_theseus(app, &s);
-            }
-            "app_settings" => {
-                show_main(app);
-                let _ = app.emit("open-setup", ());
-            }
-            _ => {}
-        })
+    let on_setup = shared.clone();
+    let mut app = tauri::Builder::default()
         .setup(move |app| {
-            // Open on the very first launch, so a new user isn't left with only a menu bar icon.
             // Opening the app undoes "Quit": from here on, the watchdog looks after it again.
             clear_quit_marker(&quit_flag());
-            if hosting(&config(&shared.ws)) {
-                install_watchdog(&shared.ws);
+            if hosting(&config(&on_setup.ws)) {
+                install_watchdog(&on_setup.ws);
             }
-
-            // Open on the first launch, and whenever it can't run yet, so nobody is left with only a menu bar icon.
-            let seen = shared.ws.join("logs/.app-opened");
-            let cfg = config(&shared.ws);
-            let needs_setup = !hosting(&cfg) && cfg["auto_host"].as_bool() != Some(false) && !can_host(&shared);
-            if !seen.exists() || needs_setup {
-                let _ = fs::write(&seen, "");
-                show_main(app.handle());
-            }
-
-            let status_item = MenuItem::with_id(app, "status", "Theseus: starting…", false, None::<&str>)?;
-            let open = MenuItem::with_id(app, "open", "Open Theseus", true, None::<&str>)?;
-            let run_status = MenuItem::with_id(app, "run_status", "Run status now", true, None::<&str>)?;
-            let pause = MenuItem::with_id(app, "pause", "Pause checks and Remote Control", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit Theseus", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&status_item, &sep, &open, &run_status, &pause, &quit])?;
-
-            let s_menu = shared.clone();
-            let pause_item = pause.clone();
-            TrayIconBuilder::with_id("theseus")
-                .icon(Image::from_bytes(include_bytes!("../icons/tray.png"))?)
-                .icon_as_template(true)
-                .tooltip("Theseus")
-                .menu(&menu)
-                .show_menu_on_left_click(true)
-                .on_menu_event(move |app: &AppHandle, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    "run_status" => {
-                        let _ = run_job(&s_menu, "status", "started from the menu bar");
-                    }
-                    "pause" => {
-                        let now = !s_menu.paused.load(Ordering::SeqCst);
-                        s_menu.paused.store(now, Ordering::SeqCst);
-                        let _ = pause_item.set_text(if now { "Resume checks and Remote Control" } else { "Pause checks and Remote Control" });
-                    }
-                    "quit" => quit_theseus(app, &s_menu),
-                    _ => {}
-                })
-                .build(app)?;
-
-            // Keep the menu bar status line fresh.
-            let s_tick = shared.clone();
-            thread::spawn(move || loop {
-                if s_tick.quitting.load(Ordering::SeqCst) {
-                    return;
-                }
-                let st = s_tick.status.lock().unwrap().clone();
-                let line = if s_tick.paused.load(Ordering::SeqCst) {
-                    "Theseus: paused".to_string()
-                } else if let Some(j) = st.job_running {
-                    format!("Theseus: running {j}…")
-                } else {
-                    match st.remote_state.as_str() {
-                        "running" => "Theseus: running".to_string(),
-                        "waiting" | "starting" => "Theseus: starting Remote Control…".to_string(),
-                        "error" => "Theseus: Remote Control needs a look".to_string(),
-                        _ => "Theseus".to_string(),
-                    }
-                };
-                let _ = status_item.set_text(line);
-                thread::sleep(Duration::from_secs(5));
-            });
-
-            let s_remote = shared.clone();
+            let s_ask = on_setup.clone();
+            thread::spawn(move || ask_for_new_permissions(&s_ask));
+            let (handle, s_control) = (app.handle().clone(), on_setup.clone());
+            thread::spawn(move || control_loop(handle, s_control));
+            let s_remote = on_setup.clone();
             thread::spawn(move || remote_loop(s_remote));
-            let s_sched = shared.clone();
+            let s_sched = on_setup.clone();
             thread::spawn(move || schedule_loop(s_sched));
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Closing the window just hides it; Theseus keeps running, in the Dock and the menu bar.
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                settle_window(window.app_handle());
-                let _ = window.hide();
-            }
-        })
         .build(tauri::generate_context!())
-        .expect("error while starting Theseus")
-        .run(move |handle, event| match event {
-            // Opening the app again (Finder, Spotlight) brings the window back.
-            RunEvent::Reopen { .. } => show_main(handle),
-            // The Dock's Quit, Cmd-Q, logging out and shutting down all ask to exit here. The first ask becomes a full
-            // Quit; the exit that Quit ends with goes through.
-            RunEvent::ExitRequested { api, .. } if !QUIT_STARTED.load(Ordering::SeqCst) => {
-                api.prevent_exit();
-                quit_theseus(handle, &on_exit);
-            }
-            // Any way out, including logging out: don't leave the server behind. The Dock's Quit comes straight here
-            // without asking first, so this also leaves the marker that keeps the watchdog from reopening Theseus.
-            RunEvent::Exit => {
-                begin_quit(&quit_flag());
-                on_exit.quitting.store(true, Ordering::SeqCst);
-                stop_remote(&on_exit);
-            }
-            _ => {}
-        });
+        .expect("error while starting Theseus");
+    // No Dock icon and no menu bar, matching LSUIElement in Info.plist.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    app.run(move |handle, event| match event {
+        // Logging out and shutting down ask to exit here. The first ask becomes a full Quit; the exit that Quit ends with goes through.
+        RunEvent::ExitRequested { api, .. } if !QUIT_STARTED.load(Ordering::SeqCst) => {
+            api.prevent_exit();
+            quit_theseus(handle, &on_exit);
+        }
+        // Any way out: don't leave the server behind, and leave the marker that keeps the watchdog from reopening Theseus.
+        RunEvent::Exit => {
+            begin_quit(&quit_flag());
+            on_exit.quitting.store(true, Ordering::SeqCst);
+            stop_remote(&on_exit);
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_menu_bar_has_the_standard_mac_menus_with_quit() {
-        let spec = menu_bar_spec();
-        let titles: Vec<_> = spec.iter().map(|(t, _)| *t).collect();
-        assert_eq!(titles, ["Theseus", "Edit", "Window"], "app menu first, then Edit and Window");
-        let app_menu = &spec[0].1;
-        assert_eq!(app_menu.first(), Some(&MenuEntry::About));
-        for e in [MenuEntry::Hide, MenuEntry::HideOthers, MenuEntry::ShowAll, MenuEntry::Services] {
-            assert!(app_menu.contains(&e), "app menu is missing {e:?}");
-        }
-        assert!(app_menu.contains(&MenuEntry::Item { id: "app_settings", title: "Settings…", accelerator: Some("CmdOrCtrl+,") }));
-        assert_eq!(
-            app_menu.last(),
-            Some(&MenuEntry::Item { id: "app_quit", title: "Quit Theseus", accelerator: Some("CmdOrCtrl+Q") }),
-            "Quit is last in the app menu, on Cmd-Q"
-        );
-        for e in [MenuEntry::Undo, MenuEntry::Redo, MenuEntry::Cut, MenuEntry::Copy, MenuEntry::Paste, MenuEntry::SelectAll] {
-            assert!(spec[1].1.contains(&e), "Edit is missing {e:?}");
-        }
-        for e in [MenuEntry::Minimize, MenuEntry::Zoom, MenuEntry::CloseWindow] {
-            assert!(spec[2].1.contains(&e), "Window is missing {e:?}");
-        }
-    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -1327,27 +945,43 @@ mod tests {
     }
 
     #[test]
-    fn theseus_is_a_regular_app_with_a_dock_icon() {
-        // The owner wants Theseus in the Dock, quit from its menu like LeafJuice: no menu-bar-only mode.
-        let plist = include_str!("../Info.plist");
-        assert!(!plist.contains("LSUIElement"), "Info.plist must not hide the Dock icon");
+    fn theseus_has_no_window_dock_icon_or_menu_bar_item() {
+        let plist: String = include_str!("../Info.plist").split_whitespace().collect();
+        assert!(plist.contains("<key>LSUIElement</key><true/>"), "Info.plist must hide the Dock icon");
+        let conf: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert!(conf["app"]["windows"].as_array().map_or(true, |w| w.is_empty()), "no windows");
+        assert_eq!(conf["identifier"], id_move::NEW_ID, "the identifier holds the macOS grants");
         let src = include_str!("lib.rs");
-        let accessory = ["ActivationPolicy::", "Accessory"].concat();
-        assert!(!src.contains(&accessory), "the app must not switch to the accessory policy");
+        for built in [["TrayIcon", "Builder::"].concat(), ["WebviewWindow", "Builder::"].concat(), ["Menu::", "with_items"].concat()] {
+            assert!(!src.contains(&built), "the app must not build {built}");
+        }
     }
 
     #[test]
-    fn the_app_menu_ids_never_clash_with_the_tray_menu() {
-        // The tray menu's own "quit" and "open" are handled by the tray. The app menu uses its own ids, so one click
-        // never runs two handlers.
-        let ids: Vec<_> = menu_bar_spec()
-            .into_iter()
-            .flat_map(|(_, es)| es)
-            .filter_map(|e| if let MenuEntry::Item { id, .. } = e { Some(id) } else { None })
-            .collect();
-        for tray in ["status", "open", "run_status", "pause", "quit"] {
-            assert!(!ids.contains(&tray), "{tray} is a tray id");
-        }
+    fn a_request_is_taken_once_and_pause_is_a_file() {
+        let dir = std::env::temp_dir().join(format!("theseus-control-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(take_request(&dir), None);
+        fs::write(dir.join("request"), "hand-back\n").unwrap();
+        assert_eq!(take_request(&dir).as_deref(), Some("hand-back"));
+        assert_eq!(take_request(&dir), None, "once");
+        let s: S = Arc::new(Shared {
+            ws: dir.clone(),
+            control: dir.clone(),
+            claude: None,
+            quitting: AtomicBool::new(false),
+            remote: Mutex::new(None),
+            status: Mutex::new(Status::default()),
+        });
+        assert!(!s.paused());
+        fs::write(dir.join("paused"), "").unwrap();
+        assert!(s.paused());
+        write_status(&s, &Permissions { calendars: "denied".into(), ..Default::default() });
+        let st: Value = serde_json::from_str(&fs::read_to_string(dir.join("status.json")).unwrap()).unwrap();
+        assert_eq!(st["paused"], true);
+        assert_eq!(st["pid"], std::process::id());
+        assert_eq!(st["permissions"]["calendars"], "denied");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -328,6 +328,9 @@ def main():
     if args and args[0] in ("help", "--help", "-h"):
         print((Path(__file__).resolve().parents[1] / "commands.txt").read_text().rstrip())
         return
+    if args and (args[0] == "helper" or args == ["doctor"]):
+        import helper  # Theseus.app's status and controls
+        return helper.doctor() if args[0] == "doctor" else helper.main(args[1:])
     ws = workspace()
     if not args:
         path = claude()
