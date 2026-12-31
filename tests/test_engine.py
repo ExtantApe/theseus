@@ -1,6 +1,7 @@
 """Tests for the engine's safety and bookkeeping. Stdlib only: python3 tests/test_engine.py. Everything runs in a throwaway workspace."""
 import datetime as dt
 import json
+import time
 import os
 import re
 import shutil
@@ -1476,6 +1477,95 @@ class Versions(unittest.TestCase):
         self.assertEqual(json.loads((ROOT / "apps/desktop/src-tauri/tauri.conf.json").read_text())["version"], v)
         self.assertEqual(json.loads((ROOT / "apps/desktop/package.json").read_text())["version"], v)
         self.assertIn(f'version = "{v}"', (ROOT / "apps/desktop/src-tauri/Cargo.toml").read_text())
+
+
+class Faceless(unittest.TestCase):
+    """Theseus.app has no window, so these two commands and two read tools are how anyone sees what it's doing."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.control = self.home / "Library/Application Support/Theseus/helper"
+        self.env = {**os.environ, "HOME": str(self.home), "THESEUS_QUIT_MARKER": str(self.home / "quit"), "PYTHONDONTWRITEBYTECODE": "1"}
+        self.env.pop("THESEUS_HOME", None)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "engine/tools/cli.py"), *args], capture_output=True, text=True, env=self.env)
+
+    def write_status(self, **changes):
+        self.control.mkdir(parents=True, exist_ok=True)
+        status = {"pid": os.getpid(), "updated": time.time(), "version": "9.9.9", "hosting": True, "paused": False, "remote": "reachable",
+                  "permissions": {k: "ok" for k in ("developer_tools", "claude", "full_disk_access", "calendars", "reminders")}}
+        status.update(changes)
+        (self.control / "status.json").write_text(json.dumps(status))
+
+    def test_doctor_says_so_when_the_app_is_not_running(self):
+        for stale in (None, {"updated": time.time() - 600}, {"pid": 2 ** 22}):
+            if stale:
+                self.write_status(**stale)
+            p = self.cli("doctor")
+            self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+            self.assertIn("isn't running", p.stdout)
+
+    def test_doctor_names_a_missing_permission_in_plain_words(self):
+        self.write_status()
+        self.assertEqual(self.cli("doctor").returncode, 0)
+        self.write_status(engine_version="1.0.0")
+        self.assertIn("The engine in your workspace is 1.0.0", self.cli("doctor").stdout)
+        self.write_status(permissions={"developer_tools": "ok", "claude": "ok", "full_disk_access": "denied", "calendars": "ask", "reminders": "ok"})
+        p = self.cli("doctor")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("Full Disk Access is missing", p.stdout)
+        self.assertIn("Calendars: macOS hasn't asked yet", p.stdout)
+        self.assertIn("✓ Reminders", p.stdout)
+
+    def test_helper_leaves_what_the_app_reads(self):
+        self.assertEqual(self.cli("helper", "pause").returncode, 0)
+        self.assertTrue((self.control / "paused").exists())
+        self.cli("helper", "resume")
+        self.assertFalse((self.control / "paused").exists())
+        self.cli("helper", "quit")
+        self.assertTrue((self.home / "quit").exists())
+        p = self.cli("helper", "hand-back")
+        self.assertEqual(p.returncode, 1, "nothing to ask when the app isn't running")
+        self.assertFalse((self.control / "request").exists())
+        self.write_status()
+        self.cli("helper", "hand-back")
+        self.assertEqual((self.control / "request").read_text(), "hand-back\n")
+        self.assertEqual(self.cli("helper", "nonsense").returncode, 2)
+
+    def test_the_app_and_the_command_use_the_same_names(self):
+        rust = (ROOT / "apps/desktop/src-tauri/src/lib.rs").read_text()
+        for name in ('"Library/Application Support/Theseus/helper"', '"paused"', '"request"', '"status.json"', '"take-over"', '"hand-back"',
+                     '"THESEUS_QUIT_MARKER"', "/tmp/theseus-quit-", "developer_tools:", "full_disk_access:"):
+            self.assertIn(name, rust)
+
+    def mcp(self, *calls):
+        ws = self.home / "Theseus"
+        (ws / "data").mkdir(parents=True, exist_ok=True)
+        (ws / "config.json").write_text("{}")
+        inp = "".join(json.dumps({"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": c, "arguments": a}}) + "\n"
+                      for n, (c, a) in enumerate(calls))
+        p = subprocess.run([sys.executable, str(ROOT / "engine/tools/mcp_server.py")], input=inp, capture_output=True, text=True,
+                           env={**self.env, "THESEUS_HOME": str(ws)}, timeout=30)
+        return ws, [json.loads(line)["result"]["content"][0]["text"] for line in p.stdout.splitlines()]
+
+    def test_today_and_list_are_read_only_tools(self):
+        ws, texts = self.mcp(("get_today", {}), ("get_list", {}))
+        self.assertIn("no Today note", texts[0])
+        self.assertIn("no list", texts[1])
+        master = "# List\n## 🔥 NOW: today\n- [ ] Water plants · #Home · id:t0001\n- [x] Old thing · id:t0002\n## ⏭ NEXT\n## ✅ DONE\n- [x] Gone · id:t0003\n"
+        (ws / "data/master.md").write_text(master)
+        (ws / "data/today.md").write_text("# Today\n☐ Water plants\n")
+        _, texts = self.mcp(("get_today", {}), ("get_list", {}), ("get_list", {"section": "next"}), ("get_list", {"section": "nope"}))
+        self.assertIn("☐ Water plants", texts[0])
+        self.assertIn("1. Water plants · #Home", texts[1])
+        for hidden in ("Old thing", "Gone", "id:t0001"):
+            self.assertNotIn(hidden, texts[1])
+        self.assertNotIn("Water plants", texts[2])
+        self.assertIn("NOW, NEXT", texts[3])
+        self.assertTrue(all("never pass it" in t for t in texts[:3]))
+        self.assertEqual((ws / "data/master.md").read_text(), master)
 
 
 if __name__ == "__main__":

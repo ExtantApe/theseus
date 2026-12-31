@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <!-- A faceless helper: no Dock icon and no menu bar. -->
+  <key>LSUIElement</key><true/>
   <!-- Theseus.app is the "responsible" app for everything it starts (Claude Code, the engine's tools), so macOS asks for these
        permissions in Theseus's name. Without these descriptions macOS refuses silently. -->
   <key>NSCalendarsFullAccessUsageDescription</key>

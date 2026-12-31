@@ -25,5 +25,6 @@ both keys and sets the launch agents aside. Nothing is deleted, so you can switc
 ## Consequences
 
 - One permission prompt per kind, granted to an app users recognize.
+- Since LM-12 the app has no window, Dock icon or menu bar icon. It reports and takes requests through files that `theseus doctor` and `theseus helper` use, so "take over" and "hand back" are commands now.
 - The app has to be running. Open at Login covers that, and the launchd path stays available for headless setups.
 - The engine stays app-agnostic. The app only edits those two config keys.

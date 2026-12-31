@@ -118,7 +118,7 @@ Item format (one line, middle-dot separated, id last):
 - `id:tNNNN`: permanent. Next number is in `data/state.json → next_task_id`. Ids are hidden in the phone view.
 - Within each section, **order = priority** (top is most important). Re-rank on every status run using
   `data/priorities.md`.
-  **What the user placed by hand in Theseus.app wins.** Moves in `data/app-edits.jsonl` (§3) are their ranking. Don't re-sort around them; new items
+  **What the user placed by hand wins.** Moves in `data/app-edits.jsonl` (§3) are their ranking. Don't re-sort around them; new items
   go in around what they placed.
 
 When to create a **Reminder** (keep Reminders lean): a specific time/date nudge is needed, the user
@@ -147,7 +147,7 @@ To change a repeat: `bin/ek update --id … --recur "<RRULE>"`. To stop one: `--
 ---------------------------------------------------------------------------
 ## 3. Sync rules (every `/refresh`, `/sync`, `/inbox`, `/morning`, `/nightly`)
 
-**First, what the user did in Theseus.app.** The app edits `data/master.md` directly and logs each action in `data/app-edits.jsonl`, one JSON object per line
+**First, what the user did by hand.** `theseus add`, `done` and `undo` (and the older app window) edit `data/master.md` directly and log each action in `data/app-edits.jsonl`, one JSON object per line
 (`action`: `complete`, `reopen`, `move`, `add`, `edit`, `remove` or `undo`, with `id`, `title`, and for moves `from`, `to`, `above`). An `undo` line cancels the action in its `of` field, so
 net those out first. Get them with `python3 engine/tools/app_edits.py take`, never by reading and emptying the file yourself, because the user may be editing right now. The list already shows these changes, so don't redo them; carry them to everything else:
 - `complete` → complete the linked Reminder, Skylight item and ClickUp task (§3.2). The item is already in ✅ DONE. A repeating item is marked `done for now <date>`: complete
@@ -159,8 +159,8 @@ net those out first. Get them with `python3 engine/tools/app_edits.py take`, nev
 - `remove` → the user deleted the line. Don't put it back. Ask before deleting what's linked.
 When all of that is done, run `python3 engine/tools/app_edits.py done`. If a run dies before then, the next `take` hands the same events over again.
 
-**Editing `data/master.md`:** the app saves it as the user works. Read it right before changing it, make small targeted edits, and never write it back from an older copy.
-A `was:<section>` on a done item is where it came from, for the app's reopen. Leave it alone.
+**Editing `data/master.md`:** the user can change it at any time. Read it right before changing it, make small targeted edits, and never write it back from an older copy.
+A `was:<section>` on a done item is where it came from, for reopening it. Leave it alone.
 
 **Connectors in unattended runs do what a sync needs, and nothing else.** ClickUp and Skylight can be read, and the changes that keep them in step with the list are allowed: updating a ClickUp task, and adding, updating and completing Skylight chores, tasks and list items. Nothing can send. Deleting, and anything else, needs a person. If a run can't carry something out, don't retry it. List it under ⚠️ Needs attention in the Today note, and do it in the next live session once the user says yes.
 

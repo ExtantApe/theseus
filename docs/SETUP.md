@@ -144,7 +144,7 @@ bash ~/Theseus/engine/install.sh --schedule
 - **Which Claude Code login runs Theseus:** Claude Code's default (`~/.claude`) unless you set `"claude_config_dir"`. If you use two logins on this Mac
   (for example a work account under `CLAUDE_CONFIG_DIR=~/.claude-work`), set `"claude_config_dir": "~/.claude-work"` and every Claude run Theseus starts uses it:
   scheduled jobs, frequent checks, Remote Control, the iMessage channel and the `theseus` command. Connectors you added to one login aren't on the other, so add them
-  there too. The app's Setup tab shows the login next to Claude Code. Remote Control then shows up under that account in the Claude app.
+  there too. Remote Control then shows up under that account in the Claude app.
 - Remove the schedule: `bash ~/Theseus/engine/install.sh --unschedule`
 
 ## 6. Everyday use
@@ -286,7 +286,7 @@ Every change is logged in `data/log.md`.
 ```
 
 ## 11. Theseus for Mac (optional)
-A menu bar app that hosts Remote Control, the change checks and your briefings, so one set of macOS permissions covers all of them (ADR 0006).
+A background app that hosts Remote Control, the change checks and your briefings, so one set of macOS permissions covers all of them (ADR 0006). It has no window, Dock icon or menu bar icon.
 It runs the engine in your workspace, so install Theseus first.
 
 1. Download the `.dmg` from [Releases](https://github.com/ExtantApe/theseus/releases/latest) and drag Theseus to Applications.
@@ -304,4 +304,4 @@ Requires macOS 14 or later, on Apple silicon or Intel, and Apple's command line 
 
 Only do this for builds from this repo's official releases. Never disable Gatekeeper system-wide.
 
-**Switching over:** open the app and allow everything on the Setup tab. Theseus then moves everything into the app by itself, without Claude or Terminal open. It then opens at login and reopens after a crash; quitting it from the menu bar keeps it closed until you open it or restart your Mac. Make sure the Claude desktop app isn't also serving your Theseus folder with Remote Control, because only one copy can. **Hand back to Terminal** undoes this and restarts the background jobs. Build steps and details: [apps/desktop/README.md](../apps/desktop/README.md).
+**Switching over:** open the app, allow what macOS asks for, and add Theseus under Full Disk Access. `theseus doctor` says what's still missing. Once it has its permissions, the app takes over by itself, without Claude or Terminal open. It then opens at login and reopens after a crash. `theseus helper quit` keeps it closed until `theseus helper start` or a restart of your Mac, and `theseus helper pause` stops its work until `theseus helper resume`. Make sure the Claude desktop app isn't also serving your Theseus folder with Remote Control, because only one copy can. `theseus helper hand-back` undoes the switch and restarts the background jobs. Build steps and details: [apps/desktop/README.md](../apps/desktop/README.md).
