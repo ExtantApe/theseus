@@ -110,7 +110,7 @@ def main(args):
         print("Theseus.app is starting. Check it with: theseus doctor")
     elif command == "quit":
         # The app quits when it sees this, and the watchdog leaves it closed until `start` or a restart of the Mac.
-        quit_marker().write_text("")
+        os.close(os.open(quit_marker(), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644))
         print("Theseus.app is quitting. It stays closed until: theseus helper start")
     elif command == "pause":
         control_dir().mkdir(parents=True, exist_ok=True)

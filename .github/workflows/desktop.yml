@@ -63,7 +63,7 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: 'Theseus for Mac ${{ github.ref_name }}'
           releaseBody: |
-            Download the .dmg and drag Theseus to Applications. Theseus isn't notarized by Apple, so macOS blocks the first launch. There are two ways to allow it. Apple says to do this only for an app you trust.
+            Download the .dmg and drag Theseus to Applications. Theseus isn't notarized by Apple, so macOS blocks the first launch. The app has no window: after opening it, run `theseus doctor` to see what it needs. There are two ways to allow it. Apple says to do this only for an app you trust.
 
             **System Settings:** try to open Theseus once and close the warning. Then go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, and click **Open** when the warning comes back.
 

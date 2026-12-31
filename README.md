@@ -90,9 +90,9 @@ Neutral, timestamped **thread reports** for long or multi-year conversations, to
    **★ Master List** in Notes.
 
 ### Theseus for Mac (recommended once you're set up)
-A menu bar app that keeps everything running: Remote Control, the checks and your briefings. You grant macOS permissions once, to the app, and everything it starts can use them.
+A small background app that keeps everything running: Remote Control, the checks and your briefings. You grant macOS permissions once, to the app, and everything it starts can use them.
 
-It's also the nicest way to work your list. Drag things into order, check them off with a few seconds to change your mind, or edit it as plain Markdown. It saves as you go, with undo. Activity shows your thread notes, and Setup lists every command.
+It has no window, Dock icon or menu bar icon. You see your list in Apple Notes and Reminders, ask about it through Claude (the MCP server or your phone), and check on the app with `theseus doctor`.
 
 1. Download the `.dmg` from [Releases](https://github.com/ExtantApe/theseus/releases/latest) and drag Theseus to Applications.
 2. Apple charges for notarizing and Theseus is free, so it isn't notarized and macOS blocks the first launch. There are two ways to allow it. Apple says to do this only for an app you trust.
@@ -107,11 +107,18 @@ It's also the nicest way to work your list. Drag things into order, check them o
 
 Requires macOS 14 or later, on Apple silicon or Intel, and Apple's command line tools (`xcode-select --install`).
 
-Do the install above first, since the app runs that copy of Theseus. Then open it, allow what's listed on its Setup tab, and click **Run from this app…** there. After that it opens at login and reopens after a crash.
+Do the install above first, since the app runs that copy of Theseus. Then open it and allow what macOS asks for. Add Theseus yourself under **System Settings → Privacy & Security → Full Disk Access**, because macOS never asks for that one. `theseus doctor` says what's still missing. Once it has its permissions, the app takes over the schedule and Remote Control by itself, then opens at login and reopens after a crash.
+
+| Command | What it does |
+|---|---|
+| `theseus doctor` | what the app is doing, and any permission it's missing |
+| `theseus helper start` · `quit` | open or close the app |
+| `theseus helper pause` · `resume` | stop checks, briefings and Remote Control, or start them again |
+| `theseus helper take-over` · `hand-back` | move the schedule and Remote Control into the app, or back to Terminal |
 
 ### Updating from 0.6.x
 
-The Mac app has a new identifier, `com.extantape.theseus`, so macOS treats it as a new app and its permissions start empty. After you update, open **System Settings → Privacy & Security** and add Theseus again under **Full Disk Access**, **Calendars**, **Reminders**, **Automation** (Notes) and **Contacts**. The Setup tab lists what's still missing. The old Theseus entries can be removed with the minus button. Your lists, config and logins are in your Theseus folder and don't move.
+The Mac app has a new identifier, `com.extantape.theseus`, so macOS treats it as a new app and its permissions start empty. After you update, open **System Settings → Privacy & Security** and add Theseus again under **Full Disk Access**, **Calendars**, **Reminders**, **Automation** (Notes) and **Contacts**. `theseus doctor` lists what's still missing. The old Theseus entries can be removed with the minus button. Your lists, config and logins are in your Theseus folder and don't move.
 
 Plugin install (inside Claude Code):
 ```

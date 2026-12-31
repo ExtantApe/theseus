@@ -2,7 +2,7 @@
 
 Every push and pull request runs CI, including a full app build. A release is one tag:
 
-1. Set the new version in `engine/VERSION`, `.claude-plugin/plugin.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml` and `apps/desktop/package.json`, and update `CHANGELOG.md`. CI fails if they differ. The app warns when a workspace's engine doesn't match it.
+1. Set the new version in `engine/VERSION`, `.claude-plugin/plugin.json`, `apps/desktop/src-tauri/tauri.conf.json`, `apps/desktop/src-tauri/Cargo.toml` and `apps/desktop/package.json`, and update `CHANGELOG.md`. CI fails if they differ. `theseus doctor` warns when a workspace's engine doesn't match it.
 2. Commit and push to `main`, and wait for CI to pass.
 3. Tag it: `git tag desktop-v1.2.3 && git push origin desktop-v1.2.3`
 
@@ -12,7 +12,7 @@ GitHub Actions then builds a universal app and publishes the `.dmg` on the Relea
 
 ## Trying a build without touching your own data
 
-Pointing `HOME` at a scratch folder moves Theseus's own files, but not the app window's storage: macOS keeps WebKit's local storage under your real home whatever `HOME` says. So a scratch run can see settings left by your real copy, and leave its own behind. Clear the app's site data, or use a separate macOS user, when you need a clean start (K1160).
+Point `HOME`, `THESEUS_HOME` and `THESEUS_QUIT_MARKER` at a scratch folder, set `"auto_host": false` in the scratch `config.json`, and start the binary inside `Theseus.app` directly, not with `open`. `HOME` keeps the app's files and launch agents out of your real ones, the marker keeps `helper quit` from closing your real copy, and `auto_host` stops it taking over. Run `theseus doctor` and `theseus helper quit` with the same three variables.
 
 ## Signing
 

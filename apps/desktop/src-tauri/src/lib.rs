@@ -637,7 +637,7 @@ fn control_loop(app: AppHandle, s: S) {
         if s.quitting.load(Ordering::SeqCst) {
             return;
         }
-        if quit_flag().exists() {
+        if quit_asked(&quit_flag()) {
             quit_theseus(&app, &s);
             return;
         }
@@ -674,6 +674,12 @@ fn quit_flag() -> PathBuf {
     std::env::var_os("THESEUS_QUIT_MARKER").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(format!("/tmp/theseus-quit-{}", uid())))
 }
 
+/// /tmp is shared by everyone on the Mac, so only a marker this user made can quit a running app.
+fn quit_asked(marker: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(marker).is_ok_and(|m| m.is_file() && m.uid() == unsafe { libc::getuid() })
+}
+
 fn app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     exe.ancestors().find(|p| p.extension().map(|e| e == "app").unwrap_or(false)).map(Path::to_path_buf)
@@ -688,7 +694,7 @@ fn xml_escape(s: &str) -> String {
 fn install_watchdog(ws: &Path) {
     let Some(app) = app_bundle() else { return };
     let path = home().join("Library/LaunchAgents").join(format!("{WATCHDOG}.plist"));
-    let script = format!("pgrep -xq theseus || [ -e {} ] || open -g -j {}", quit_flag().display(), shell_quote(&app.display().to_string()));
+    let script = format!("pgrep -xq theseus || [ -O {} ] || open -g -j {}", shell_quote(&quit_flag().display().to_string()), shell_quote(&app.display().to_string()));
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -816,7 +822,9 @@ fn begin_quit(marker: &Path) -> bool {
     if QUIT_STARTED.swap(true, Ordering::SeqCst) {
         return false;
     }
-    let _ = fs::write(marker, "");
+    // Never follow a link someone else left in /tmp.
+    use std::os::unix::fs::OpenOptionsExt;
+    let _ = OpenOptions::new().write(true).create(true).custom_flags(libc::O_NOFOLLOW).open(marker);
     true
 }
 
@@ -930,6 +938,20 @@ mod tests {
         for pid in below {
             assert!(unsafe { libc::kill(pid, 0) } != 0, "process {pid} outlived the stop");
         }
+    }
+
+    #[test]
+    fn only_a_plain_file_of_your_own_asks_to_quit() {
+        let dir = std::env::temp_dir().join(format!("theseus-marker-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (file, link) = (dir.join("file"), dir.join("link"));
+        assert!(!quit_asked(&file), "no marker");
+        fs::write(&file, "").unwrap();
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(quit_asked(&file));
+        assert!(!quit_asked(&link), "a link isn't a marker");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
