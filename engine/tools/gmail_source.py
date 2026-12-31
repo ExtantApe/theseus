@@ -41,9 +41,10 @@ class GmailError(Exception):
 # ---------------------------------------------------------------- Keychain
 
 def keychain_get(service: str, account: str | None = None) -> str | None:
-    args = ["/usr/bin/security", "find-generic-password", "-s", service, "-w"]
+    args = ["/usr/bin/security", "find-generic-password", "-s", service]
     if account:
-        args[3:3] = ["-a", account]
+        args += ["-a", account]
+    args.append("-w")   # last: print only the secret
     r = subprocess.run(args, capture_output=True, text=True)
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 

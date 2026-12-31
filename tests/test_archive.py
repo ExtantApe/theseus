@@ -305,6 +305,24 @@ class Gmail(unittest.TestCase):
         with self.assertRaises(gmail_source.GmailError):
             gmail_source.Gmail("nobody@example.com", creds={"client_id": "x", "client_secret": "y"}, fetch=lambda *a: {})
 
+    def test_keychain_lookup_keeps_each_flag_with_its_value(self):
+        import gmail_source
+        from unittest import mock
+        seen = []
+
+        def run(args, **kw):
+            seen.append(args)
+            return mock.Mock(returncode=0, stdout="secret\n")
+        with mock.patch.object(gmail_source.subprocess, "run", run):
+            self.assertEqual(gmail_source.keychain_get("theseus-gmail", "a@example.com"), "secret")
+            gmail_source.keychain_get("theseus-gmail-client")
+        with_account, without = seen
+        self.assertEqual(with_account[with_account.index("-s") + 1], "theseus-gmail")
+        self.assertEqual(with_account[with_account.index("-a") + 1], "a@example.com")
+        self.assertEqual(with_account[-1], "-w")
+        self.assertEqual(without[without.index("-s") + 1], "theseus-gmail-client")
+        self.assertNotIn("-a", without)
+
     def test_token_refresh_uses_the_fetcher(self):
         import gmail_source
         seen = []
