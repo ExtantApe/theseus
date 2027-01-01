@@ -4,6 +4,7 @@ send_guard.py: holds Theseus to "never sends" for every connector, in every sess
 
 A Claude Code PreToolUse hook on all MCP tools (engine/templates/settings.json). It reads the pending call on stdin and decides by the tool's name:
   - anything that sends, posts or messages someone: refused, always
+  - one exception: a plain-text reply into the session's own thread in your claude.ai project (own_thread_reply), which goes to the normal permission rules
   - a plain read from a connector listed in config.json → unattended_read_connectors: allowed, so unattended runs can read
   - everything else goes to the normal permission rules: you're asked in a live session, and an unattended run can't do it
 Composio runs many actions through one tool, so each action is checked, and deleting through it is refused too.
@@ -31,6 +32,12 @@ GLUED_SEND = re.compile(r"(SEND|REPLY|FORWARD|POST|SHARE|PUBLISH)(ALL|TO|NOW|MAI
 COMPOSIO_SHELLS = ("COMPOSIO_REMOTE_BASH_TOOL", "COMPOSIO_REMOTE_WORKBENCH", "COMPOSIO_PROXY_EXECUTE")
 # The iMessage channel. It may answer you, and only in your own self-chat (RULES §5b): the plugin would also send to anyone on its allowlist.
 IMESSAGE_CHANNEL = "plugin_imessage"
+
+
+def own_thread_reply(tool: str, args) -> bool:
+    """True only for a session telling you something in its own claude.ai project thread (ADR 0002). That tool has no input that
+    names a thread, so it only speaks in its own. Text only: any other input (an attachment, an id) could reach further."""
+    return tool == "mcp__hearthbot__post_message" and isinstance(args, dict) and set(args) == {"text"} and isinstance(args["text"], str)
 
 
 def classify(name: str) -> str:
@@ -118,6 +125,8 @@ def main():
         return imessage_channel(name, call)
     if "COMPOSIO_" in name:
         return composio(tool, call)
+    if own_thread_reply(tool, call.get("tool_input")):   # no decision: the normal permission rules still apply
+        return
     kind = classify(name)
     if kind == "send":
         decide("deny", f"Theseus never sends anything on your behalf: {name} refused. Draft it for the user instead.")
