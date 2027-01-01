@@ -38,6 +38,30 @@ class Guard(unittest.TestCase):
     def composio(self, *slugs):
         return self.decision("mcp__claude_ai_Composio__COMPOSIO_MULTI_EXECUTE_TOOL", {"tools": [{"tool_slug": s} for s in slugs]})
 
+    THREAD = "mcp__hearthbot__post_message"
+
+    def test_a_reply_in_its_own_thread_goes_to_the_normal_rules(self):
+        self.assertIsNone(self.decision(self.THREAD, {"text": "Done."}))
+
+    def test_a_thread_reply_cannot_carry_anything_else(self):
+        attach = [{"kind": "link", "ref": "https://example.com/x"}]
+        for extra in ({"attached_outputs": attach}, {"attached_outputs": []}, {"thread_id": "t1"}, {"channel_id": "c1"}, {"to": "someone"}):
+            self.assertEqual(self.decision(self.THREAD, {"text": "hi", **extra}), "deny", extra)
+        for args in ({}, {"text": None}, {"text": ["hi"]}):
+            self.assertEqual(self.decision(self.THREAD, args), "deny", args)
+
+    def test_messages_to_sessions_and_the_assistant_stay_refused(self):
+        for session_id in ("@parent", "session_abc123"):
+            for visibility in ("posted_to_shared_channel", "sent_to_shared_agent"):
+                args = {"session_id": session_id, "visibility": visibility, "message": "Done."}
+                self.assertEqual(self.decision("mcp__claude-code-remote__send_message", args), "deny", args)
+
+    def test_the_thread_exception_is_for_that_tool_only(self):
+        for tool in ("mcp__other__post_message", "mcp__hearthbot_x__post_message", "mcp__hearthbot__post_message__x", "mcp__hearthbot__post_widget",
+                     "mcp__hearthbot__send_message", "mcp__slack__post_message", "mcp__claude_ai_Gmail__send_message",
+                     "mcp__claude-artifacts__publish_files", "mcp__claude-artifacts__publish_version", "mcp__claude_ai_Google_Drive__share_file"):
+            self.assertEqual(self.decision(tool, {"text": "hi"}), "deny", tool)
+
     def test_read_words_do_not_excuse_a_write(self):
         for slug in ("GITHUB_FIND_OR_CREATE_ISSUE", "MAILCHIMP_LIST_ADD_MEMBER", "GET_OR_CREATE", "SHEETS_GET_AND_UPDATE"):
             self.assertEqual(self.composio(slug), "ask", slug)
